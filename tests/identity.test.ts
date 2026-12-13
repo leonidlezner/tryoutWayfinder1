@@ -411,10 +411,10 @@ describe("opaque, permanent IDs", () => {
     expect(edited.body.id).not.toMatch(/ids|edited|first|jpg/i);
 
     await admin.postWithCsrf(`/admin/photos/${photoId}/post/delete`, {}, `/admin/photos/${photoId}/post`);
-    expect((await getJson(`/posts/${first}`)).status).toBe(404);
+    expect((await getJson(`/posts/${first}`)).status).toBe(410);
     await postPhoto(photoId, { caption: "again", alt_text: "alt", visibility: "public" });
     const second = (await postOf(photoId)).id;
     expect(second).not.toBe(first);
-    expect((await getJson(`/posts/${first}`)).status).toBe(404);
+    expect((await getJson(`/posts/${first}`)).status).toBe(410);
   });
 });

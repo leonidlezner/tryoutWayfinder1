@@ -10,6 +10,7 @@ import {
   composerPage,
   deletePhotoPage,
   libraryPage,
+  followersPage,
   loginPage,
   profilePage,
   sessionsPage,
@@ -18,6 +19,7 @@ import {
 import { getOwner } from "./owner.js";
 import { getPhoto, listPhotos, setTakenAt, type Photo } from "./photos.js";
 import { deletePost, getPostByPhoto, normalizePostInput, savePost, validatePostInput, type Post } from "./posts.js";
+import { listFollowers } from "./followers.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import {
   getProfile,
@@ -252,12 +254,15 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
         400,
       );
     }
-    savePost(db, photo.id, input, now());
+    const saved = savePost(db, photo.id, input, now());
+    await ctx.publisher.postSaved(saved, existing === null);
     return c.redirect("/admin", 302);
   });
 
-  admin.post("/admin/photos/:id/post/delete", (c) => {
-    if (!deletePost(db, c.req.param("id"))) return c.text("No such post.", 404);
+  admin.post("/admin/photos/:id/post/delete", async (c) => {
+    const removed = deletePost(db, c.req.param("id"), now());
+    if (!removed) return c.text("No such post.", 404);
+    await ctx.publisher.postDeleted(removed, now());
     return c.redirect("/admin", 302);
   });
 
@@ -369,6 +374,7 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     if (uploaded.avatar !== undefined) await releaseDerivative(db, ctx.store, current.avatar);
     if (uploaded.header !== undefined) await releaseDerivative(db, ctx.store, current.header);
     for (const position of toVerify) verifyLink(position);
+    await ctx.publisher.profileUpdated();
     return c.redirect("/admin/profile", 302);
   });
 
@@ -394,6 +400,22 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
   });
   admin.get("/admin/albums", (c) => shell("Albums", "albums", "<h1>Albums</h1><p class=\"muted\">No albums yet.</p>")(c));
   admin.get("/admin/inbox", (c) => shell("Inbox", "inbox", "<h1>Inbox</h1><p class=\"muted\">Nothing new.</p>")(c));
+
+  admin.get("/admin/followers", (c) => {
+    const followers = listFollowers(db);
+    if (wantsJson(c)) {
+      return c.json({
+        followers: followers.map((f) => ({
+          actorId: f.actorId,
+          handle: f.handle,
+          name: f.name,
+          followedAt: new Date(f.followedAt).toISOString(),
+        })),
+      });
+    }
+    const session = c.get("session");
+    return c.html(adminLayout("Followers", "followers", session, followersPage(followers)));
+  });
 
   admin.get("/admin/sessions", (c) => {
     const session = c.get("session");

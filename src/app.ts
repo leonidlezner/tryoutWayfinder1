@@ -2,8 +2,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { Hono, type Context } from "hono";
 import { registerAdmin } from "./admin.js";
 import { schemaVersion } from "./db.js";
-import { createSiteFederation } from "./federation.js";
+import type { Federation } from "@fedify/fedify";
 import type { SerialQueue } from "./jobs.js";
+import type { Publisher } from "./publisher.js";
 import { getOwner } from "./owner.js";
 import { getPhoto, type PhotoService } from "./photos.js";
 import {
@@ -43,6 +44,8 @@ export interface AppContext {
   maxRequestBytes: number;
   /** Let the server contact private network addresses (only for tests; never in production). */
   allowPrivateNetworks: boolean;
+  federation: Federation<void>;
+  publisher: Publisher;
 }
 
 const packageVersion = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
@@ -50,7 +53,7 @@ const PASS_THROUGH = "x-pass-through";
 
 export function createApp(ctx: AppContext): Hono {
   const app = new Hono();
-  const federation = createSiteFederation({ db: ctx.db, origin: ctx.origin, now: ctx.now });
+  const federation = ctx.federation;
   app.use("*", baseSecurityHeaders);
 
   const chrome = (): Chrome => {
@@ -147,7 +150,11 @@ export function createApp(ctx: AppContext): Hono {
 
   // A Post's ActivityPub identity. Fedify answers ActivityPub requests; browsers get the photo page.
   app.get("/posts/:id", (c) => {
-    const post = getPostById(ctx.db, c.req.param("id"));
+    const id = c.req.param("id");
+    if (isTombstoned(ctx.db, "post", id)) {
+      return c.html(goneOrMissingPage(chrome(), "Gone", "This post has been removed."), 410);
+    }
+    const post = getPostById(ctx.db, id);
     return renderPhotoPage(c, post, post?.photoId ?? "");
   });
 

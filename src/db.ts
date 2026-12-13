@@ -114,6 +114,18 @@ const migrations: { version: number; sql: string }[] = [
       checked_at INTEGER
     ) STRICT;`,
   },
+  {
+    version: 6,
+    sql: `CREATE TABLE followers (
+      actor_id TEXT PRIMARY KEY,
+      handle TEXT NOT NULL,
+      name TEXT NOT NULL,
+      inbox TEXT NOT NULL,
+      shared_inbox TEXT,
+      follow_id TEXT NOT NULL,
+      followed_at INTEGER NOT NULL
+    ) STRICT;`,
+  },
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

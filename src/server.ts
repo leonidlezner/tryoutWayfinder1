@@ -6,7 +6,9 @@ import { createApp } from "./app.js";
 import { loadConfig, type Config } from "./config.js";
 import { openDatabase } from "./db.js";
 import { SerialQueue } from "./jobs.js";
+import { createSiteFederation } from "./federation.js";
 import { createPhotoService } from "./photos.js";
+import { createPublisher } from "./publisher.js";
 import { LocalMediaStore } from "./storage.js";
 
 export interface RunningApp {
@@ -16,19 +18,39 @@ export interface RunningApp {
 
 export async function startApp(
   config: Config,
-  deps: { now?: () => number; pageSize?: number; maxRequestBytes?: number; allowPrivateNetworks?: boolean } = {},
+  deps: {
+    now?: () => number;
+    pageSize?: number;
+    maxRequestBytes?: number;
+    allowPrivateNetworks?: boolean;
+    queuePollMs?: number;
+  } = {},
 ): Promise<RunningApp> {
   const db = openDatabase(config.dataDir);
   const now = deps.now ?? Date.now;
   const store = new LocalMediaStore(config.dataDir);
   const queue = new SerialQueue();
-  const photos = createPhotoService({ db, store, queue, now });
+  const allowPrivate = deps.allowPrivateNetworks ?? false;
+  const site = createSiteFederation({
+    db,
+    origin: config.publicOrigin,
+    now,
+    allowPrivateAddress: allowPrivate,
+    queuePollMs: deps.queuePollMs,
+  });
+  const federation = site.federation;
+  const publisher = createPublisher({ db, site, origin: config.publicOrigin });
+  const photos = createPhotoService({ db, store, queue, now, publisher });
   await photos.recover();
+  const deliveryAbort = new AbortController();
+  const delivery = federation.startQueue(undefined, { signal: deliveryAbort.signal }).catch(() => undefined);
   const app = createApp({
     hostname: config.hostname,
     origin: config.publicOrigin,
     queue,
-    allowPrivateNetworks: deps.allowPrivateNetworks ?? false,
+    allowPrivateNetworks: allowPrivate,
+    federation,
+    publisher,
     db,
     now,
     cookieSecure: config.cookieSecure,
@@ -45,6 +67,8 @@ export async function startApp(
     port,
     stop: async () => {
       await queue.idle();
+      deliveryAbort.abort();
+      await delivery;
       await new Promise<void>((resolve, reject) => {
         server.close((err) => {
           db.close();

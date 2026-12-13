@@ -45,6 +45,8 @@ In the admin Library, use **Post…** on a Ready photo to write a caption, alt t
 
 The site is one ActivityPub `Person`, `@<fediverse name>@<SITE_HOSTNAME>`, built on [Fedify](https://fedify.dev). WebFinger is at `/.well-known/webfinger`, the actor at `/users/<name>` (ActivityPub for servers, a profile page for browsers), minimal NodeInfo (no usage statistics) at `/nodeinfo/2.1`, and every Post is an ActivityPub `Note` at `/posts/<id>`. Edit the display name, bio, pictures, up to four links (checked for a `rel="me"` link back) and the discoverable/indexable flags under **Profile** in the admin.
 
+Remote accounts can follow the site; follows are accepted automatically and listed under **Followers** in the admin. Posting, editing or deleting a Post sends a signed `Create`, `Update` or `Delete` to every follower (a Post is one `Note` with one image, its alt text and its hashtags; Unlisted posts are addressed to followers with Public in `cc`), and saving the profile sends an `Update` of the actor. Deliveries go through a persistent queue stored in the database and are retried automatically. A deleted Post's URL answers `410 Gone` with a `Tombstone`. Albums and Photos that are not posted never federate.
+
 The signing keys are created on first use and stored in the database. They are your identity: back them up with everything else, and do not lose them.
 
 ## Tests and checks

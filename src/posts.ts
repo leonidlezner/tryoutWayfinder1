@@ -113,8 +113,31 @@ export function savePost(db: DatabaseSync, photoId: string, input: PostInput, no
   return getPostByPhoto(db, photoId)!;
 }
 
-export function deletePost(db: DatabaseSync, photoId: string): boolean {
-  return Number(db.prepare("DELETE FROM posts WHERE photo_id = ?").run(photoId).changes) > 0;
+/** Deletes the Post (keeping its Photo) and leaves a tombstone so its URL answers 410 Gone. Returns what was removed. */
+export function deletePost(db: DatabaseSync, photoId: string, now: number): Post | null {
+  const post = getPostByPhoto(db, photoId);
+  if (!post) return null;
+  db.exec("BEGIN");
+  try {
+    db.prepare("DELETE FROM posts WHERE id = ?").run(post.id);
+    recordTombstone(db, "post", post.id, now);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  return post;
+}
+
+export function recordTombstone(db: DatabaseSync, kind: "photo" | "post", id: string, now: number): void {
+  db.prepare("INSERT OR IGNORE INTO tombstones (kind, id, deleted_at) VALUES (?, ?, ?)").run(kind, id, now);
+}
+
+export function tombstonedAt(db: DatabaseSync, kind: "photo" | "post", id: string): number | null {
+  const row = db.prepare("SELECT deleted_at FROM tombstones WHERE kind = ? AND id = ?").get(kind, id) as
+    | { deleted_at: number }
+    | undefined;
+  return row?.deleted_at ?? null;
 }
 
 /** Public Posts of Ready photos, newest first. */
@@ -139,6 +162,6 @@ export function countPublicPosts(db: DatabaseSync): number {
   return row.n;
 }
 
-export function isTombstoned(db: DatabaseSync, kind: "photo", id: string): boolean {
-  return db.prepare("SELECT 1 FROM tombstones WHERE kind = ? AND id = ?").get(kind, id) !== undefined;
+export function isTombstoned(db: DatabaseSync, kind: "photo" | "post", id: string): boolean {
+  return tombstonedAt(db, kind, id) !== null;
 }

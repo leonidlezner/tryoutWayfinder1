@@ -1,4 +1,5 @@
 import { escapeHtml as h } from "./html.js";
+import type { Follower } from "./followers.js";
 import type { Photo, UploadResult } from "./photos.js";
 import { MAX_ALT_TEXT, MAX_CAPTION, type Post, type PostInput } from "./posts.js";
 import { MAX_BIO, MAX_DISPLAY_NAME, MAX_LINKS, MAX_LINK_LABEL, type Profile } from "./profile.js";
@@ -31,7 +32,7 @@ ${error ? `<p class="error" role="alert">${h(error)}</p>` : ""}
 
 export function adminLayout(
   title: string,
-  active: Tab | "sessions" | "profile",
+  active: Tab | "sessions" | "profile" | "followers",
   session: Session,
   body: string,
 ): string {
@@ -40,7 +41,8 @@ export function adminLayout(
 <nav>${tabs
     .map((t) => `<a href="${t.href}"${t.key === active ? ' aria-current="page"' : ""}>${t.label}</a>`)
     .join("")}</nav>
-<div class="account"><a href="/admin/profile"${active === "profile" ? ' aria-current="page"' : ""}>Profile</a>
+<div class="account"><a href="/admin/followers"${active === "followers" ? ' aria-current="page"' : ""}>Followers</a>
+<a href="/admin/profile"${active === "profile" ? ' aria-current="page"' : ""}>Profile</a>
 <a href="/admin/sessions"${active === "sessions" ? ' aria-current="page"' : ""}>Sessions</a>
 <form method="post" action="/admin/logout">${csrf}<button type="submit">Sign out</button></form></div>
 </header><main>${body}</main></body></html>`;
@@ -252,4 +254,15 @@ ${image("header", profile.header, "Header image (cropped 3:1)")}
 <label class="inline"><input type="checkbox" name="indexable"${values.indexable ? " checked" : ""}> Allow my public posts to be found by search (indexable)</label>
 <button type="submit" class="primary">Save profile</button></form>
 <form method="post" action="/admin/profile/verify">${csrf}<button type="submit">Check links again</button></form>`;
+}
+
+export function followersPage(followers: Follower[]): string {
+  const rows = followers
+    .map(
+      (f) => `<tr><td>${h(f.name)}</td><td><a href="${h(f.actorId)}" rel="noopener noreferrer">${h(f.handle)}</a></td><td>${new Date(f.followedAt).toISOString().slice(0, 10)}</td></tr>`,
+    )
+    .join("");
+  return `<h1>Followers</h1>
+<p class="muted">${followers.length} ${followers.length === 1 ? "account follows" : "accounts follow"} you. New followers are accepted automatically.</p>
+${followers.length ? `<table><thead><tr><th>Name</th><th>Account</th><th>Since</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No followers yet.</p>'}`;
 }

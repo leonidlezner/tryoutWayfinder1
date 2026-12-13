@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { PhotoMetadata } from "./exif.js";
+import { getPostByPhoto, recordTombstone } from "./posts.js";
+import { noopPublisher, type Publisher } from "./publisher.js";
 import type { SerialQueue } from "./jobs.js";
 import { probeImage, processImage } from "./processing.js";
 import type { MediaStore } from "./storage.js";
@@ -112,8 +114,10 @@ export function createPhotoService(deps: {
   store: MediaStore;
   queue: SerialQueue;
   now: () => number;
+  publisher?: Publisher;
 }): PhotoService {
   const { db, store, queue, now } = deps;
+  const publisher = deps.publisher ?? noopPublisher;
 
   async function process(photoId: string): Promise<void> {
     if (!db.prepare("SELECT 1 FROM photos WHERE id = ?").get(photoId)) return; // deleted while queued
@@ -209,15 +213,19 @@ export function createPhotoService(deps: {
         .prepare("SELECT thumb_jpeg, thumb_webp, display_jpeg, display_webp FROM photos WHERE id = ?")
         .get(id) as Record<string, string | null> | undefined;
       if (!row) return false;
+      const post = getPostByPhoto(db, id);
+      const deletedAt = now();
       db.exec("BEGIN");
       try {
         db.prepare("DELETE FROM photos WHERE id = ?").run(id); // cascades to the Post and its tags
-        db.prepare("INSERT OR IGNORE INTO tombstones (kind, id, deleted_at) VALUES ('photo', ?, ?)").run(id, now());
+        recordTombstone(db, "photo", id, deletedAt);
+        if (post) recordTombstone(db, "post", post.id, deletedAt);
         db.exec("COMMIT");
       } catch (err) {
         db.exec("ROLLBACK");
         throw err;
       }
+      if (post) await publisher.postDeleted(post, deletedAt);
       await store.deleteOriginal(id);
       for (const name of Object.values(row)) {
         if (!name) continue;
