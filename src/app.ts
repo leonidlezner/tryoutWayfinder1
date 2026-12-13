@@ -7,6 +7,7 @@ import type { SerialQueue } from "./jobs.js";
 import type { Mailer } from "./mailer.js";
 import type { Publisher } from "./publisher.js";
 import { getOwner } from "./owner.js";
+import { getIdentity } from "./identity.js";
 import { findReply, reactionsFor, replyTree } from "./interactions.js";
 import { getPhoto, type PhotoService } from "./photos.js";
 import {
@@ -101,6 +102,15 @@ export function createApp(ctx: AppContext): Hono {
       metadata: {},
     }),
   );
+
+  // A retired account is gone for good: its actor and inboxes answer 410 and nothing is processed.
+  app.use("*", async (c, next) => {
+    const path = c.req.path;
+    if (!(path.startsWith("/users/") || path === "/inbox") || !getIdentity(ctx.db).retired) return next();
+    const wantsAp = /activity\+json|ld\+json/.test(c.req.header("accept") ?? "") && c.req.method === "GET";
+    if (wantsAp) return c.body(JSON.stringify({ "@context": "https://www.w3.org/ns/activitystreams", type: "Tombstone", id: `${ctx.origin}${path}` }), 410, { "Content-Type": "application/activity+json" });
+    return c.html(goneOrMissingPage(chrome(), "Gone", "This account has been closed."), 410);
+  });
 
   // Hand ActivityPub and WebFinger requests to Fedify. Anything it does not serve (other paths, or a browser
   // asking for HTML at an actor or Post URL) falls through to the pages below, so one URL can be both.

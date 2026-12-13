@@ -135,12 +135,12 @@ ${box("followers", "New followers", n.followers)}</fieldset>
 <label>New email address <input type="email" name="email" autocomplete="email" required></label>
 <label>Current password <input type="password" name="current_password" autocomplete="current-password" required></label>
 <button type="submit" class="primary">Change email address</button></form>
-<p><a href="/admin/sessions">Manage sessions</a></p>`;
+<p><a href="/admin/sessions">Manage sessions</a> · <a href="/admin/identity">Identity and moving</a></p>`;
 }
 
 export function adminLayout(
   title: string,
-  active: Tab | "sessions" | "profile" | "followers" | "account",
+  active: Tab | "sessions" | "profile" | "followers" | "account" | "identity",
   session: Session,
   body: string,
 ): string {
@@ -398,4 +398,37 @@ export function followersPage(followers: Follower[]): string {
   return `<h1>Followers</h1>
 <p class="muted">${followers.length} ${followers.length === 1 ? "account follows" : "accounts follow"} you. New followers are accepted automatically.</p>
 ${followers.length ? `<table><thead><tr><th>Name</th><th>Account</th><th>Since</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No followers yet.</p>'}`;
+}
+
+export function identityPage(
+  session: Session,
+  view: { handle: string; actorUrl: string; alsoKnownAs: string[]; movedTo: string | null; retired: boolean },
+  notices: string[] = [],
+  errors: string[] = [],
+): string {
+  const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
+  const moved = view.movedTo
+    ? `<p class="notice">This account has <strong>moved</strong> to <a href="${h(view.movedTo)}" rel="noopener noreferrer">${h(view.movedTo)}</a>. It stays online so followers can find the way.</p>`
+    : `<form method="post" action="/admin/identity/move" class="composer"><h2>Move to another account</h2>${csrf}
+<p class="muted">First make the new account list this one as an alias (“also known as”) in its own settings: its alias must be <code>${h(view.actorUrl)}</code>. Followers who use Mastodon-compatible software then move over automatically. Photos and replies do not move.</p>
+<label>Address of your new account <input type="url" name="target" placeholder="https://other.example/users/you" required></label>
+<button type="submit" class="primary">Move to this account</button></form>`;
+  return `<h1>Identity</h1>
+${notices.map((m) => `<p class="notice" role="status">${h(m)}</p>`).join("")}
+${errors.length ? `<ul class="error" role="alert">${errors.map((e) => `<li>${h(e)}</li>`).join("")}</ul>` : ""}
+<p class="muted">These actions ask for your password again. Your Handle is <strong>${h(view.handle)}</strong>. Changing the site's domain name is a move to a new account; see the README.</p>
+<form method="post" action="/admin/identity/aliases" class="composer"><h2>Moving in</h2>${csrf}
+<label>Accounts that are also you <textarea name="aliases" rows="3" placeholder="https://old.example/users/you">${h(view.alsoKnownAs.join("\n"))}</textarea></label>
+<p class="muted">One https address per line. Needed when you move <em>to</em> this account from an older one.</p>
+<button type="submit" class="primary">Save aliases</button></form>
+${moved}
+<section class="composer"><h2>Followers</h2><p><a href="/admin/identity/followers.csv" download>Download followers (CSV)</a></p></section>
+${
+  view.retired
+    ? '<p class="notice">This account has been retired.</p>'
+    : `<form method="post" action="/admin/identity/retire" class="composer"><h2>Retire this account</h2>${csrf}
+<p class="muted">Tells every follower that the account is deleted. The address then answers “gone” for good. This cannot be undone.</p>
+<label>Type your Handle to confirm <input name="confirm" autocomplete="off" placeholder="${h(view.handle)}" required></label>
+<button type="submit" class="danger-button">Retire this account</button></form>`
+}`;
 }

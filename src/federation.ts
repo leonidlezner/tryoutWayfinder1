@@ -52,6 +52,7 @@ import { getPostById, isTombstoned, tombstonedAt } from "./posts.js";
 import { htmlToText } from "./text.js";
 import { bioToHtml, getProfile } from "./profile.js";
 import { captionToHtml } from "./tags.js";
+import { getIdentity } from "./identity.js";
 
 export interface FederationDeps {
   db: DatabaseSync;
@@ -98,6 +99,7 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
       const owner = ownerFor(identifier);
       if (!owner) return null;
       const profile = getProfile(db);
+      const identity = getIdentity(db);
       const keys = await ctx.getActorKeyPairs(identifier);
       return new Person({
         id: ctx.getActorUri(identifier),
@@ -109,6 +111,8 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
         endpoints: new Endpoints({ sharedInbox: ctx.getInboxUri() }),
         followers: ctx.getFollowersUri(identifier),
         manuallyApprovesFollowers: false,
+        aliases: identity.alsoKnownAs.map((a) => new URL(a)),
+        successor: identity.movedTo ? new URL(identity.movedTo) : null,
         discoverable: profile.discoverable,
         indexable: profile.indexable,
         icon: profile.avatar ? new Image({ url: mediaUrl(profile.avatar), mediaType: "image/jpeg" }) : null,

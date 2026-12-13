@@ -40,6 +40,8 @@ export async function startFediverseServer(
   options: {
     /** When the account was created, as an ISO date, or null if the server does not say. Default: long ago. */
     published?: string | null;
+    /** Accounts this one claims to also be, as a mover's new account must (the old actor's id). */
+    alsoKnownAs?: string[];
   } = {},
 ): Promise<FediverseServer> {
   const published = options.published === undefined ? "2020-01-01T00:00:00Z" : options.published;
@@ -56,6 +58,7 @@ export async function startFediverseServer(
     preferredUsername: name,
     name: name[0]!.toUpperCase() + name.slice(1),
     ...(published ? { published } : {}),
+    ...(options.alsoKnownAs ? { alsoKnownAs: options.alsoKnownAs } : {}),
     inbox: `${origin}/users/${name}/inbox`,
     endpoints: { sharedInbox: `${origin}/inbox` },
     publicKey: { id: `${origin}/users/${name}#main-key`, owner: `${origin}/users/${name}`, publicKeyPem: publicPem },

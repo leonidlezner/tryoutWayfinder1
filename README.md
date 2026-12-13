@@ -82,3 +82,14 @@ The admin Inbox is the source of truth; email is only a nudge. With SMTP configu
 ## Tag pages
 
 `/tags/<tag>` lists the Public Posts that use a hashtag, newest first, with numbered pages and an Atom feed at `/tags/<tag>/feed.atom`. Tags are case-insensitive (the URL is lowercase; the heading uses the casing of the most recent Post). Unlisted Posts never appear, and there is no tag index. Hashtags in captions on photo pages link to these pages.
+
+## Identity: moving, retiring, changing the domain
+
+Under Account → Identity and moving (each action asks for your password again):
+
+- **Moving in:** list the older accounts that are also you (`alsoKnownAs`), so they can move to this one.
+- **Moving out:** enter the address of your new account. It must already list this account as an alias. A `Move` activity goes to every follower and the actor is marked `movedTo`; it stays online so the move can be found. Followers on Mastodon-compatible software move across by themselves; photos and replies do not.
+- **Retiring:** type your Handle to confirm. A `Delete` of the actor goes to followers and the address then answers `410 Gone` for good.
+- **Followers CSV:** a Mastodon-format file (`Account address,Show boosts,Notify on new posts,Languages`).
+
+**Changing the hostname is a Move to a new actor.** Fediverse identities are tied to the domain (`@you@domain`), so a new domain means a new account on this software. Set up the new site, add the old actor's address as an alias there, then move from the old site. Keep the old domain and site running for as long as you can: remote servers must be able to reach the old actor to confirm the move, and followers who have not moved yet still follow the old address. Posts and replies stay on the old site.

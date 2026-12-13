@@ -16,6 +16,7 @@ import {
   linkExpiredPage,
   loginPage,
   profilePage,
+  identityPage,
   reauthPage,
   resetPage,
   sessionsPage,
@@ -26,6 +27,7 @@ import { createReset, invalidateResets, resetIsValid } from "./resets.js";
 import { getPhoto, listPhotos, setTakenAt, type Photo } from "./photos.js";
 import { deletePost, getPostByPhoto, normalizePostInput, savePost, validatePostInput, type Post } from "./posts.js";
 import { listFollowers } from "./followers.js";
+import { followersCsv, getIdentity, parseAliases, saveAliases } from "./identity.js";
 import { registerModeration } from "./admin-moderation.js";
 import { unreadCount } from "./moderation.js";
 import { getNotifySettings, isFailing, saveNotifySettings } from "./notifications.js";
@@ -612,6 +614,71 @@ The link works once. If you did not ask for this, ignore this email: your passwo
     }
     const session = c.get("session");
     return c.html(adminLayout("Followers", "followers", session, followersPage(followers)));
+  });
+
+  // ---- Identity: moving in, moving out, retiring, exporting followers --------------------------
+  const identityView = () => {
+    const owner = getOwner(db)!;
+    return {
+      handle: `@${owner.fediverseName}@${ctx.hostname}`,
+      actorUrl: `${ctx.origin}/users/${owner.fediverseName}`,
+      ...getIdentity(db),
+    };
+  };
+  const identityHtml = (c: Context<Env>, notices: string[] = [], errors: string[] = [], status: 200 | 400 = 200) =>
+    c.html(adminLayout("Identity", "identity", c.get("session"), identityPage(c.get("session"), identityView(), notices, errors)), status);
+
+  admin.get("/admin/identity", (c) => {
+    if (wantsJson(c)) {
+      const { alsoKnownAs, movedTo, retired } = getIdentity(db);
+      return c.json({ alsoKnownAs, movedTo, retired });
+    }
+    return identityHtml(c, c.req.query("done") ? [c.req.query("done")!] : []);
+  });
+
+  admin.get("/admin/identity/followers.csv", (c) => {
+    const stale = requireFresh(c, "/admin/identity");
+    if (stale) return stale;
+    return c.body(followersCsv(listFollowers(db)), 200, {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="followers.csv"',
+      "Cache-Control": "no-store",
+    });
+  });
+
+  admin.post("/admin/identity/aliases", async (c) => {
+    const stale = requireFresh(c, "/admin/identity");
+    if (stale) return stale;
+    const form = await c.req.parseBody();
+    const parsed = parseAliases(typeof form.aliases === "string" ? form.aliases : "");
+    if ("error" in parsed) return identityHtml(c, [], [parsed.error], 400);
+    saveAliases(db, parsed.aliases);
+    return c.redirect("/admin/identity?done=Aliases%20saved.", 302);
+  });
+
+  admin.post("/admin/identity/move", async (c) => {
+    const stale = requireFresh(c, "/admin/identity");
+    if (stale) return stale;
+    if (getIdentity(db).movedTo || getIdentity(db).retired) return identityHtml(c, [], ["This account has already moved or been retired."], 400);
+    const form = await c.req.parseBody();
+    const target = typeof form.target === "string" ? form.target.trim() : "";
+    if (!/^https:\/\/|^http:\/\//.test(target)) return identityHtml(c, [], ["Enter the full address of your new account."], 400);
+    const result = await ctx.publisher.moveTo(target);
+    if (result === "unreachable") return identityHtml(c, [], ["Could not reach that account. Check the address and try again."], 400);
+    if (result === "not-an-alias") {
+      return identityHtml(c, [], ["That account does not list this one as an alias (“also known as”) yet. Add it in the new account's settings first."], 400);
+    }
+    return c.redirect("/admin/identity?done=Your%20account%20has%20moved.", 302);
+  });
+
+  admin.post("/admin/identity/retire", async (c) => {
+    const stale = requireFresh(c, "/admin/identity");
+    if (stale) return stale;
+    const form = await c.req.parseBody();
+    const typed = typeof form.confirm === "string" ? form.confirm.trim() : "";
+    if (typed !== identityView().handle) return identityHtml(c, [], ["Type your Handle exactly to confirm."], 400);
+    await ctx.publisher.retire();
+    return c.redirect("/admin/identity?done=This%20account%20has%20been%20retired.", 302);
   });
 
   admin.get("/admin/sessions", (c) => {
