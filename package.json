@@ -15,7 +15,9 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
-    "hono": "^5.0.2"
+    "exif-reader": "^2.0.3",
+    "hono": "^5.0.2",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

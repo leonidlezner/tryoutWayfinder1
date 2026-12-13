@@ -1,0 +1,179 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type { PhotoMetadata } from "./exif.js";
+import type { SerialQueue } from "./jobs.js";
+import { probeImage, processImage } from "./processing.js";
+import type { MediaStore } from "./storage.js";
+
+export type PhotoState = "processing" | "ready" | "failed";
+
+export interface Photo {
+  id: string;
+  filename: string;
+  state: PhotoState;
+  error: string | null;
+  width: number | null;
+  height: number | null;
+  takenAt: number;
+  metadata: PhotoMetadata;
+  derivatives: null | {
+    thumb: { jpeg: string; webp: string };
+    display: { jpeg: string; webp: string; width: number; height: number };
+  };
+  createdAt: number;
+}
+
+interface Row {
+  id: string;
+  filename: string;
+  state: PhotoState;
+  error: string | null;
+  width: number | null;
+  height: number | null;
+  taken_at: number;
+  metadata: string;
+  thumb_jpeg: string | null;
+  thumb_webp: string | null;
+  display_jpeg: string | null;
+  display_webp: string | null;
+  display_width: number | null;
+  display_height: number | null;
+  created_at: number;
+}
+
+export const mediaUrl = (name: string) => `/media/${name}`;
+
+function toPhoto(r: Row): Photo {
+  const ready = r.state === "ready" && r.thumb_jpeg && r.thumb_webp && r.display_jpeg && r.display_webp;
+  return {
+    id: r.id,
+    filename: r.filename,
+    state: r.state,
+    error: r.error,
+    width: r.width,
+    height: r.height,
+    takenAt: r.taken_at,
+    metadata: JSON.parse(r.metadata) as PhotoMetadata,
+    derivatives: ready
+      ? {
+          thumb: { jpeg: mediaUrl(r.thumb_jpeg!), webp: mediaUrl(r.thumb_webp!) },
+          display: {
+            jpeg: mediaUrl(r.display_jpeg!),
+            webp: mediaUrl(r.display_webp!),
+            width: r.display_width!,
+            height: r.display_height!,
+          },
+        }
+      : null,
+    createdAt: r.created_at,
+  };
+}
+
+export function listPhotos(db: DatabaseSync): Photo[] {
+  return (
+    db.prepare("SELECT * FROM photos ORDER BY created_at DESC, rowid DESC").all() as unknown as Row[]
+  ).map(toPhoto);
+}
+
+export function getPhoto(db: DatabaseSync, id: string): Photo | null {
+  const row = db.prepare("SELECT * FROM photos WHERE id = ?").get(id) as Row | undefined;
+  return row ? toPhoto(row) : null;
+}
+
+export function setTakenAt(db: DatabaseSync, id: string, takenAt: number): boolean {
+  return Number(db.prepare("UPDATE photos SET taken_at = ? WHERE id = ?").run(takenAt, id).changes) > 0;
+}
+
+export interface UploadResult {
+  filename: string;
+  status: "accepted" | "rejected";
+  photoId?: string;
+  reason?: string;
+}
+
+export interface PhotoService {
+  upload(files: { name: string; data: Buffer }[]): Promise<UploadResult[]>;
+  recover(): Promise<void>;
+}
+
+export function createPhotoService(deps: {
+  db: DatabaseSync;
+  store: MediaStore;
+  queue: SerialQueue;
+  now: () => number;
+}): PhotoService {
+  const { db, store, queue, now } = deps;
+
+  async function process(photoId: string): Promise<void> {
+    try {
+      const original = await store.readOriginal(photoId);
+      const out = await processImage(original);
+      for (const d of [out.thumbJpeg, out.thumbWebp, out.displayJpeg, out.displayWebp]) {
+        await store.putDerivative(d.name, d.data);
+      }
+      const current = db.prepare("SELECT taken_at, created_at FROM photos WHERE id = ?").get(photoId) as
+        | { taken_at: number; created_at: number }
+        | undefined;
+      if (!current) return;
+      db.prepare(
+        `UPDATE photos SET state = 'ready', error = NULL, width = ?, height = ?, metadata = ?,
+           thumb_jpeg = ?, thumb_webp = ?, display_jpeg = ?, display_webp = ?,
+           display_width = ?, display_height = ?, taken_at = ? WHERE id = ?`,
+      ).run(
+        out.width,
+        out.height,
+        JSON.stringify(out.metadata),
+        out.thumbJpeg.name,
+        out.thumbWebp.name,
+        out.displayJpeg.name,
+        out.displayWebp.name,
+        out.displayWidth,
+        out.displayHeight,
+        // Keep an owner-edited date; otherwise prefer the EXIF date over the upload-time fallback.
+        current.taken_at === current.created_at && out.takenAt !== null ? out.takenAt : current.taken_at,
+        photoId,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      db.prepare("UPDATE photos SET state = 'failed', error = ? WHERE id = ?").run(message.slice(0, 500), photoId);
+    }
+  }
+
+  return {
+    async upload(files) {
+      const results: UploadResult[] = [];
+      for (const file of files) {
+        const probe = await probeImage(file.data);
+        if (!probe.ok) {
+          results.push({ filename: file.name, status: "rejected", reason: probe.reason });
+          continue;
+        }
+        const id = randomBytes(9).toString("base64url");
+        const uploadedAt = now();
+        await store.putOriginal(id, file.data);
+        db.prepare(
+          `INSERT INTO photos (id, filename, content_hash, byte_size, state, taken_at, created_at)
+           VALUES (?, ?, ?, ?, 'processing', ?, ?)`,
+        ).run(
+          id,
+          file.name.slice(0, 255),
+          createHash("sha256").update(file.data).digest("hex"),
+          file.data.length,
+          uploadedAt,
+          uploadedAt,
+        );
+        queue.push(() => process(id));
+        results.push({ filename: file.name, status: "accepted", photoId: id });
+      }
+      return results;
+    },
+
+    /** Resume work that a restart interrupted. */
+    async recover() {
+      const rows = db.prepare("SELECT id FROM photos WHERE state = 'processing' ORDER BY created_at, rowid").all() as {
+        id: string;
+      }[];
+      for (const r of rows) queue.push(() => process(r.id));
+    },
+  };
+}

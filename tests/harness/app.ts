@@ -143,6 +143,36 @@ export class Browser {
     return res;
   }
 
+  async upload(
+    files: { name: string; data: Buffer; type?: string }[],
+    opts: { json?: boolean } = {},
+  ): Promise<Response> {
+    const form = new FormData();
+    form.set("_csrf", await this.csrfToken());
+    for (const f of files) {
+      form.append("files", new Blob([new Uint8Array(f.data)], { type: f.type ?? "application/octet-stream" }), f.name);
+    }
+    const res = await this.site.fetch("/admin/photos", {
+      method: "POST",
+      headers: {
+        cookie: this.cookieHeader,
+        origin: this.site.baseUrl,
+        ...(opts.json ? { accept: "application/json" } : {}),
+      },
+      body: form,
+    });
+    this.absorb(res);
+    return res;
+  }
+
+  async getJson<T = unknown>(path: string): Promise<T> {
+    const res = await this.site.fetch(path, {
+      headers: { cookie: this.cookieHeader, accept: "application/json" },
+    });
+    this.absorb(res);
+    return (await res.json()) as T;
+  }
+
   async csrfToken(path = "/admin"): Promise<string> {
     const html = await (await this.get(path)).text();
     const m = /name="_csrf" value="([^"]+)"/.exec(html);

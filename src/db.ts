@@ -37,6 +37,29 @@ const migrations: { version: number; sql: string }[] = [
       blocked_until INTEGER NOT NULL
     ) STRICT;`,
   },
+  {
+    version: 3,
+    sql: `CREATE TABLE photos (
+      id TEXT PRIMARY KEY,
+      filename TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      byte_size INTEGER NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('processing', 'ready', 'failed')),
+      error TEXT,
+      width INTEGER,
+      height INTEGER,
+      taken_at INTEGER NOT NULL,
+      metadata TEXT NOT NULL DEFAULT '{}',
+      thumb_jpeg TEXT,
+      thumb_webp TEXT,
+      display_jpeg TEXT,
+      display_webp TEXT,
+      display_width INTEGER,
+      display_height INTEGER,
+      created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX photos_content_hash ON photos (content_hash);`,
+  },
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

@@ -1,4 +1,5 @@
 import { escapeHtml as h } from "./html.js";
+import type { Photo, UploadResult } from "./photos.js";
 import type { Session } from "./sessions.js";
 
 export type Tab = "library" | "albums" | "inbox";
@@ -76,4 +77,42 @@ form button[type=submit]:only-child{margin-top:4px}
 table{border-collapse:collapse;width:100%;margin-bottom:16px}td,th{padding:6px 8px;border-bottom:1px solid #eee;text-align:left}
 .error{color:#a00;background:#fdecec;padding:8px;border-radius:4px}
 .muted{color:#777}
+.state{padding:1px 8px;border-radius:9px;background:#eee;font-size:13px}
+.state.ready{background:#d9f2dc}.state.processing{background:#fff0c2}.state.failed{background:#fbd3d3}
+td.thumb{width:60px}.upload{margin-bottom:16px}.rejected{color:#a00}
+td form{display:flex;gap:6px;align-items:center}td input{width:auto}
 `;
+
+const STATE_LABEL = { processing: "Processing", ready: "Ready", failed: "Failed" } as const;
+
+const takenInput = (ms: number) => new Date(ms).toISOString().slice(0, 16);
+
+export function libraryPage(photos: Photo[], session: Session, results?: UploadResult[]): string {
+  const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
+  const summary = results
+    ? `<section aria-label="Upload results"><h2>Upload results</h2><ul>${results
+        .map(
+          (r) =>
+            `<li class="${r.status}">${h(r.filename)}: ${
+              r.status === "accepted" ? "accepted, processing" : `rejected. ${h(r.reason ?? "")}`
+            }</li>`,
+        )
+        .join("")}</ul></section>`
+    : "";
+  const rows = photos
+    .map(
+      (p) => `<tr>
+<td class="thumb">${p.derivatives ? `<img src="${h(p.derivatives.thumb.jpeg)}" alt="" width="48" loading="lazy">` : ""}</td>
+<td>${h(p.filename)}${p.error ? `<div class="error">${h(p.error)}</div>` : ""}</td>
+<td><span class="state ${p.state}">${STATE_LABEL[p.state]}</span></td>
+<td><form method="post" action="/admin/photos/${h(p.id)}/taken-at">${csrf}<input type="datetime-local" name="taken_at" value="${takenInput(p.takenAt)}" aria-label="Date taken (UTC)"> <button type="submit">Save</button></form></td>
+</tr>`,
+    )
+    .join("");
+  return `<h1>Library</h1>
+<form method="post" action="/admin/photos" enctype="multipart/form-data" class="upload">${csrf}
+<label>Upload photos <input type="file" name="files" accept="image/jpeg,image/png,image/webp" multiple required></label>
+<button type="submit">Upload</button></form>
+${summary}
+${photos.length ? `<table><thead><tr><th></th><th>Photo</th><th>State</th><th>Date taken (UTC)</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No photos yet.</p>'}`;
+}

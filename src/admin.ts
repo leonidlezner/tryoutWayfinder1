@@ -3,8 +3,9 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppContext } from "./app.js";
-import { ADMIN_CSS, adminLayout, loginPage, sessionsPage, type Tab } from "./admin-views.js";
+import { ADMIN_CSS, adminLayout, libraryPage, loginPage, sessionsPage, type Tab } from "./admin-views.js";
 import { getOwner } from "./owner.js";
+import { listPhotos, setTakenAt, type Photo } from "./photos.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import { adminHeaders, isSameOrigin } from "./security.js";
 import {
@@ -108,8 +109,9 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
         : c.text("Not signed in.", 403);
     }
     if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
-      const form = await c.req.parseBody();
-      if (!csrfValid(session.csrfToken, form._csrf)) return c.text("Invalid CSRF token.", 403);
+      const form = await c.req.parseBody({ all: true });
+      const given = Array.isArray(form._csrf) ? form._csrf[0] : form._csrf;
+      if (!csrfValid(session.csrfToken, given)) return c.text("Invalid CSRF token.", 403);
     }
     c.set("session", session);
     await next();
@@ -123,7 +125,50 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
   const shell = (title: string, tab: Tab, body: string) => (c: Context<Env>) =>
     c.html(adminLayout(title, tab, c.get("session"), body));
 
-  admin.get("/admin", (c) => shell("Library", "library", "<h1>Library</h1><p class=\"muted\">No photos yet.</p>")(c));
+  const wantsJson = (c: Context) => (c.req.header("accept") ?? "").includes("application/json");
+  const photoJson = (p: Photo) => ({
+    id: p.id,
+    filename: p.filename,
+    state: p.state,
+    error: p.error,
+    takenAt: new Date(p.takenAt).toISOString(),
+    width: p.width,
+    height: p.height,
+    metadata: p.metadata,
+    derivatives: p.derivatives,
+  });
+
+  admin.get("/admin", (c) => {
+    const session = c.get("session");
+    return c.html(adminLayout("Library", "library", session, libraryPage(listPhotos(db), session)));
+  });
+
+  admin.get("/admin/photos", (c) =>
+    wantsJson(c) ? c.json({ photos: listPhotos(db).map(photoJson) }) : c.redirect("/admin", 302),
+  );
+
+  admin.post("/admin/photos", async (c) => {
+    const form = await c.req.parseBody({ all: true });
+    const entries = Array.isArray(form.files) ? form.files : form.files ? [form.files] : [];
+    const files: { name: string; data: Buffer }[] = [];
+    for (const entry of entries) {
+      if (typeof entry === "string") continue;
+      files.push({ name: entry.name || "upload", data: Buffer.from(await entry.arrayBuffer()) });
+    }
+    const results = await ctx.photos.upload(files);
+    if (wantsJson(c)) return c.json({ results });
+    const session = c.get("session");
+    return c.html(adminLayout("Library", "library", session, libraryPage(listPhotos(db), session, results)));
+  });
+
+  admin.post("/admin/photos/:id/taken-at", async (c) => {
+    const form = await c.req.parseBody({ all: true });
+    const value = typeof form.taken_at === "string" ? form.taken_at : "";
+    const ms = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? Date.parse(`${value}:00Z`) : NaN;
+    if (Number.isNaN(ms)) return c.text("Enter a valid date and time.", 400);
+    if (!setTakenAt(db, c.req.param("id"), ms)) return c.text("No such photo.", 404);
+    return c.redirect("/admin", 302);
+  });
   admin.get("/admin/albums", (c) => shell("Albums", "albums", "<h1>Albums</h1><p class=\"muted\">No albums yet.</p>")(c));
   admin.get("/admin/inbox", (c) => shell("Inbox", "inbox", "<h1>Inbox</h1><p class=\"muted\">Nothing new.</p>")(c));
 

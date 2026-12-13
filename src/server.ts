@@ -5,6 +5,9 @@ import { pathToFileURL } from "node:url";
 import { createApp } from "./app.js";
 import { loadConfig, type Config } from "./config.js";
 import { openDatabase } from "./db.js";
+import { SerialQueue } from "./jobs.js";
+import { createPhotoService } from "./photos.js";
+import { LocalMediaStore } from "./storage.js";
 
 export interface RunningApp {
   port: number;
@@ -16,27 +19,36 @@ export async function startApp(
   deps: { now?: () => number } = {},
 ): Promise<RunningApp> {
   const db = openDatabase(config.dataDir);
+  const now = deps.now ?? Date.now;
+  const store = new LocalMediaStore(config.dataDir);
+  const queue = new SerialQueue();
+  const photos = createPhotoService({ db, store, queue, now });
+  await photos.recover();
   const app = createApp({
     hostname: config.hostname,
     db,
-    now: deps.now ?? Date.now,
+    now,
     cookieSecure: config.cookieSecure,
     trustProxy: config.trustProxy,
+    store,
+    photos,
   });
   const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }) as Server;
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const { port } = server.address() as AddressInfo;
   return {
     port,
-    stop: () =>
-      new Promise<void>((resolve, reject) => {
+    stop: async () => {
+      await queue.idle();
+      await new Promise<void>((resolve, reject) => {
         server.close((err) => {
           db.close();
           if (err) reject(err);
           else resolve();
         });
         server.closeAllConnections();
-      }),
+      });
+    },
   };
 }
 
