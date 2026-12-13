@@ -87,7 +87,8 @@ fieldset{border:1px solid #ddd;border-radius:4px;margin:12px 0}
 .muted{color:#777}
 .state{padding:1px 8px;border-radius:9px;background:#eee;font-size:13px}
 .state.ready{background:#d9f2dc}.state.processing{background:#fff0c2}.state.failed{background:#fbd3d3}
-td.thumb{width:60px}.upload{margin-bottom:16px}.rejected{color:#a00}
+td.thumb{width:60px}.upload{margin-bottom:16px}.rejected{color:#a00}.duplicate{color:#a60}
+td form.inline-form{display:inline}
 td form{display:flex;gap:6px;align-items:center}td input{width:auto}
 `;
 
@@ -107,7 +108,11 @@ export function libraryPage(
         .map(
           (r) =>
             `<li class="${r.status}">${h(r.filename)}: ${
-              r.status === "accepted" ? "accepted, processing" : `rejected. ${h(r.reason ?? "")}`
+              r.status === "accepted"
+                ? "accepted, processing"
+                : r.status === "duplicate"
+                  ? `skipped as a duplicate. ${h(r.reason ?? "")}`
+                  : `rejected. ${h(r.reason ?? "")}`
             }</li>`,
         )
         .join("")}</ul></section>`
@@ -124,13 +129,19 @@ export function libraryPage(
         p.state === "ready"
           ? `<a href="/admin/photos/${h(p.id)}/post">${posts.has(p.id) ? "Edit post" : "Post…"}</a> `
           : ""
+      }${
+        p.state === "failed"
+          ? `<form method="post" action="/admin/photos/${h(p.id)}/retry" class="inline-form">${csrf}<button type="submit">Retry</button></form> `
+          : ""
       }<a href="/admin/photos/${h(p.id)}/delete">Delete…</a></td>
 </tr>`,
     )
     .join("");
   return `<h1>Library</h1>
 <form method="post" action="/admin/photos" enctype="multipart/form-data" class="upload">${csrf}
-<label>Upload photos <input type="file" name="files" accept="image/jpeg,image/png,image/webp" multiple required></label>
+<label>Upload photos <input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple required></label>
+<p class="muted">JPEG, PNG, WebP or HEIC, up to 50 MB and 100 megapixels each.</p>
+<label class="inline"><input type="checkbox" name="allow_duplicates"> Upload duplicates anyway</label>
 <button type="submit">Upload</button></form>
 ${summary}
 ${photos.length ? `<table><thead><tr><th></th><th>Photo</th><th>State</th><th>Post</th><th>Date taken (UTC)</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No photos yet.</p>'}`;

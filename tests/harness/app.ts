@@ -32,7 +32,7 @@ export interface TestSite {
 }
 
 export async function startTestSite(
-  overrides: { hostname?: string; pageSize?: number } = {},
+  overrides: { hostname?: string; pageSize?: number; maxRequestBytes?: number } = {},
 ): Promise<TestSite> {
   const dataDir = await mkdtemp(join(tmpdir(), "photo-site-test-"));
   const remote = await startFakeRemote();
@@ -47,7 +47,7 @@ export async function startTestSite(
   };
   const app: RunningApp = await startApp(
     { hostname, dataDir, port: 0, host: "127.0.0.1", cookieSecure: true, trustProxy: false },
-    { now: clock.now, pageSize: overrides.pageSize },
+    { now: clock.now, pageSize: overrides.pageSize, maxRequestBytes: overrides.maxRequestBytes },
   );
   const baseUrl = `http://127.0.0.1:${app.port}`;
   return {
@@ -145,10 +145,11 @@ export class Browser {
 
   async upload(
     files: { name: string; data: Buffer; type?: string }[],
-    opts: { json?: boolean } = {},
+    opts: { json?: boolean; allowDuplicates?: boolean } = {},
   ): Promise<Response> {
     const form = new FormData();
     form.set("_csrf", await this.csrfToken());
+    if (opts.allowDuplicates) form.set("allow_duplicates", "on");
     for (const f of files) {
       form.append("files", new Blob([new Uint8Array(f.data)], { type: f.type ?? "application/octet-stream" }), f.name);
     }

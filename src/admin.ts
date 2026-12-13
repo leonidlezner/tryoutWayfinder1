@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context, Hono, MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppContext } from "./app.js";
 import {
@@ -69,6 +70,15 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     }
     await next();
   });
+
+  // Must run before anything reads the body, so an oversized upload is refused without being buffered.
+  admin.use(
+    "/admin/photos",
+    bodyLimit({
+      maxSize: ctx.maxRequestBytes,
+      onError: (c) => c.json({ error: "The upload is too large for the server to accept." }, 413),
+    }),
+  );
 
   admin.get("/admin/static/admin.css", (c) => c.body(ADMIN_CSS, 200, { "Content-Type": "text/css; charset=utf-8" }));
 
@@ -187,7 +197,8 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
       if (typeof entry === "string") continue;
       files.push({ name: entry.name || "upload", data: Buffer.from(await entry.arrayBuffer()) });
     }
-    const results = await ctx.photos.upload(files);
+    const allowDuplicates = ["on", "true", "1"].includes(String(form.allow_duplicates ?? ""));
+    const results = await ctx.photos.upload(files, { allowDuplicates });
     if (wantsJson(c)) return c.json({ results });
     return c.html(libraryHtml(c, results));
   });
@@ -248,6 +259,13 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     const form = await c.req.parseBody({ all: true });
     if (form.confirm !== "delete") return c.text("Deleting a photo needs confirmation.", 400);
     if (!(await ctx.photos.delete(c.req.param("id")))) return c.text("No such photo.", 404);
+    return c.redirect("/admin", 302);
+  });
+
+  admin.post("/admin/photos/:id/retry", (c) => {
+    const outcome = ctx.photos.retry(c.req.param("id"));
+    if (outcome === "missing") return c.text("No such photo.", 404);
+    if (outcome === "not-failed") return c.text("Only Failed photos can be retried.", 409);
     return c.redirect("/admin", 302);
   });
 

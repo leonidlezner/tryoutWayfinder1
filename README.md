@@ -33,7 +33,9 @@ Caddy terminates HTTPS for `SITE_HOSTNAME`; app data lives in the `photo-data` v
 
 ## Photos
 
-Upload JPEG, PNG or WebP files from the admin Library (`/admin`). Each file is processed in the background into thumbnail and display versions (JPEG and WebP, EXIF stripped, sRGB). Originals are kept untouched under `DATA_DIR/originals` and are never served; derivatives are served from `/media/<hash>.<ext>` with immutable caching.
+Upload JPEG, PNG, WebP or HEIC files from the admin Library (`/admin`), up to 50 MB and 100 megapixels each. Each file is processed in the background into thumbnail and display versions (JPEG and WebP, EXIF stripped, sRGB); HEIC is decoded by a WebAssembly decoder in a worker thread, so no native libraries are needed. Originals are kept untouched under `DATA_DIR/originals` and are never served; derivatives are served from `/media/<hash>.<ext>` with immutable caching.
+
+Uploading a file identical to an existing photo is skipped with a warning; tick "Upload duplicates anyway" to add it again. A photo that fails processing shows its error in the Library and can be retried or deleted.
 
 ## Posting
 

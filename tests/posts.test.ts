@@ -38,7 +38,10 @@ async function waitReady(ids: string[]): Promise<void> {
 }
 
 async function upload(name: string, data?: Buffer): Promise<string> {
-  const res = await admin.upload([{ name, data: data ?? (await makeImage({ exif: true })) }], { json: true });
+  const res = await admin.upload([{ name, data: data ?? (await makeImage({ exif: true })) }], {
+    json: true,
+    allowDuplicates: true,
+  });
   const id = ((await res.json()) as { results: { photoId: string }[] }).results[0]!.photoId;
   await waitReady([id]);
   return id;

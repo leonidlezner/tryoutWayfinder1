@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { crc32 } from "node:zlib";
 import sharp from "sharp";
 
 export interface TestImageOptions {
@@ -7,8 +9,16 @@ export interface TestImageOptions {
   icc?: "p3";
   exif?: boolean;
   alpha?: boolean;
-  format?: "jpeg" | "png" | "webp";
+  format?: "jpeg" | "png" | "webp" | "avif" | "gif";
+  /** By default every call yields different bytes, so photos are not duplicates of each other. */
+  fixed?: boolean;
 }
+
+let counter = 0;
+const nextColour = () => {
+  counter++;
+  return { r: (counter * 53) % 256, g: (counter * 97 + 40) % 256, b: (counter * 29 + 90) % 256 };
+};
 
 export async function makeImage(opts: TestImageOptions = {}): Promise<Buffer> {
   const { width = 300, height = 200, format = "jpeg" } = opts;
@@ -17,7 +27,11 @@ export async function makeImage(opts: TestImageOptions = {}): Promise<Buffer> {
       width,
       height,
       channels: opts.alpha ? 4 : 3,
-      background: opts.alpha ? { r: 20, g: 120, b: 200, alpha: 0.5 } : { r: 200, g: 100, b: 50 },
+      background: opts.alpha
+        ? { r: 20, g: 120, b: 200, alpha: 0.5 }
+        : opts.fixed
+          ? { r: 200, g: 100, b: 50 }
+          : nextColour(),
     },
   });
   if (opts.exif) {
@@ -64,4 +78,32 @@ export async function inspect(data: Buffer) {
     hasProfile: Boolean(m.hasProfile),
     space: m.space,
   };
+}
+
+/** A real HEIC (HEVC) file with EXIF: camera ACME X1, 2025-06-01 12:30, 320x240. */
+export function makeHeic(): Buffer {
+  return readFileSync(new URL("../fixtures/sample.heic", import.meta.url));
+}
+
+/** A PNG that is only a header claiming the given size: enough to be rejected before any decoding. */
+export function makePngHeader(width: number, height: number): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", Buffer.alloc(8)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
 }

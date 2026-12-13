@@ -16,6 +16,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "exif-reader": "^2.0.3",
+    "heic-convert": "^2.1.0",
     "hono": "^5.0.2",
     "sharp": "^0.35.6"
   },

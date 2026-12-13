@@ -16,7 +16,7 @@ export interface RunningApp {
 
 export async function startApp(
   config: Config,
-  deps: { now?: () => number; pageSize?: number } = {},
+  deps: { now?: () => number; pageSize?: number; maxRequestBytes?: number } = {},
 ): Promise<RunningApp> {
   const db = openDatabase(config.dataDir);
   const now = deps.now ?? Date.now;
@@ -33,6 +33,7 @@ export async function startApp(
     store,
     photos,
     pageSize: deps.pageSize ?? 48,
+    maxRequestBytes: deps.maxRequestBytes ?? 512 * 1024 * 1024,
   });
   const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }) as Server;
   await new Promise<void>((resolve) => server.once("listening", resolve));

@@ -86,13 +86,22 @@ export function setTakenAt(db: DatabaseSync, id: string, takenAt: number): boole
 
 export interface UploadResult {
   filename: string;
-  status: "accepted" | "rejected";
+  status: "accepted" | "rejected" | "duplicate";
   photoId?: string;
   reason?: string;
+  /** For duplicates: the existing Photo with identical content. */
+  duplicateOf?: string;
 }
 
+export type RetryOutcome = "retrying" | "missing" | "not-failed";
+
 export interface PhotoService {
-  upload(files: { name: string; data: Buffer }[]): Promise<UploadResult[]>;
+  upload(
+    files: { name: string; data: Buffer }[],
+    options?: { allowDuplicates?: boolean },
+  ): Promise<UploadResult[]>;
+  /** Queues a Failed photo for processing again. */
+  retry(id: string): RetryOutcome;
   recover(): Promise<void>;
   /** Removes the Photo, its Post and its files, and remembers the ID so its URL can answer 410 Gone. */
   delete(id: string): Promise<boolean>;
@@ -143,13 +152,37 @@ export function createPhotoService(deps: {
   }
 
   return {
-    async upload(files) {
+    retry(id) {
+      const row = db.prepare("SELECT state FROM photos WHERE id = ?").get(id) as { state: PhotoState } | undefined;
+      if (!row) return "missing";
+      if (row.state !== "failed") return "not-failed";
+      db.prepare("UPDATE photos SET state = 'processing', error = NULL WHERE id = ?").run(id);
+      queue.push(() => process(id));
+      return "retrying";
+    },
+
+    async upload(files, options = {}) {
       const results: UploadResult[] = [];
       for (const file of files) {
         const probe = await probeImage(file.data);
         if (!probe.ok) {
           results.push({ filename: file.name, status: "rejected", reason: probe.reason });
           continue;
+        }
+        const contentHash = createHash("sha256").update(file.data).digest("hex");
+        if (!options.allowDuplicates) {
+          const twin = db
+            .prepare("SELECT id, filename FROM photos WHERE content_hash = ? ORDER BY created_at, rowid LIMIT 1")
+            .get(contentHash) as { id: string; filename: string } | undefined;
+          if (twin) {
+            results.push({
+              filename: file.name,
+              status: "duplicate",
+              duplicateOf: twin.id,
+              reason: `Identical to the existing photo "${twin.filename}", so it was skipped. Tick "Upload duplicates anyway" to add it again.`,
+            });
+            continue;
+          }
         }
         const id = randomBytes(9).toString("base64url");
         const uploadedAt = now();
@@ -160,7 +193,7 @@ export function createPhotoService(deps: {
         ).run(
           id,
           file.name.slice(0, 255),
-          createHash("sha256").update(file.data).digest("hex"),
+          contentHash,
           file.data.length,
           uploadedAt,
           uploadedAt,

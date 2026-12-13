@@ -18,6 +18,8 @@ export interface AppContext {
   store: MediaStore;
   photos: PhotoService;
   pageSize: number;
+  /** Largest accepted upload request body, in bytes. */
+  maxRequestBytes: number;
 }
 
 export function createApp(ctx: AppContext): Hono {
