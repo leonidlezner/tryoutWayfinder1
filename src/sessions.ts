@@ -5,6 +5,8 @@ export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SLIDE_AFTER_MS = 60 * 1000;
 
 export interface Session {
+  /** Filled in per request so every admin page can show the inbox badge. */
+  unread?: number;
   id: string;
   csrfToken: string;
   createdAt: number;

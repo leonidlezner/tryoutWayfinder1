@@ -20,6 +20,8 @@ import { getOwner } from "./owner.js";
 import { getPhoto, listPhotos, setTakenAt, type Photo } from "./photos.js";
 import { deletePost, getPostByPhoto, normalizePostInput, savePost, validatePostInput, type Post } from "./posts.js";
 import { listFollowers } from "./followers.js";
+import { registerModeration } from "./admin-moderation.js";
+import { unreadCount } from "./moderation.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import {
   getProfile,
@@ -45,7 +47,7 @@ import {
 } from "./sessions.js";
 import { clearFailures, recordFailure, retryAfter } from "./throttle.js";
 
-type Env = { Variables: { session: Session } };
+export type Env = { Variables: { session: Session } };
 
 const GENERIC_LOGIN_ERROR = "Invalid username or password.";
 
@@ -148,6 +150,7 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
       const given = Array.isArray(form._csrf) ? form._csrf[0] : form._csrf;
       if (!csrfValid(session.csrfToken, given)) return c.text("Invalid CSRF token.", 403);
     }
+    session.unread = unreadCount(db);
     c.set("session", session);
     await next();
   };
@@ -399,7 +402,8 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     return c.redirect("/admin", 302);
   });
   admin.get("/admin/albums", (c) => shell("Albums", "albums", "<h1>Albums</h1><p class=\"muted\">No albums yet.</p>")(c));
-  admin.get("/admin/inbox", (c) => shell("Inbox", "inbox", "<h1>Inbox</h1><p class=\"muted\">Nothing new.</p>")(c));
+
+  registerModeration(admin, ctx, wantsJson);
 
   admin.get("/admin/followers", (c) => {
     const followers = listFollowers(db);

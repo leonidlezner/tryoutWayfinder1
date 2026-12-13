@@ -49,6 +49,10 @@ Remote accounts can follow the site; follows are accepted automatically and list
 
 Incoming likes, boosts and replies from other servers appear on the Photo page: like and boost counts with the handles of who did it, and replies as a threaded list. Replies are reduced to plain text (no markup, no images, no avatars; remote media is never fetched or shown), link back to the original, and only public and unlisted ones are kept: followers-only and direct messages are dropped. A reply is accepted only if it was written by the account that signed it, on that account's own server. Remote edits and deletes of replies are mirrored silently, and a remote account that deletes itself takes its replies and reactions with it.
 
+## Moderation
+
+New replies are held for your approval when the author's account is under 7 days old (or its age is not known), when the reply has 3 or more links (mentions and hashtags do not count), or when **careful mode** is on. Held replies, mentions of you and new followers collect in the admin **Inbox** (a badge shows how many are unread). Per reply you can approve, hide or delete it, block the account or its whole domain (a domain block asks for your password), or answer it; answers go out as text-only replies mentioning the person. Blocked accounts and domains are ignored on arrival, removed from your followers, purged from the site, and nothing is delivered to them. Mentions that are not replies to your photos appear only in the Inbox, never on a public page.
+
 The signing keys are created on first use and stored in the database. They are your identity: back them up with everything else, and do not lose them.
 
 ## Tests and checks

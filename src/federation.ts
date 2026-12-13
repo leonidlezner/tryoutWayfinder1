@@ -15,6 +15,7 @@ import {
   Hashtag,
   Image,
   Like,
+  Mention,
   Note,
   Person,
   PropertyValue,
@@ -27,6 +28,14 @@ import { Temporal } from "temporal-polyfill";
 import type { DatabaseSync } from "node:sqlite";
 import { escapeHtml } from "./html.js";
 import { countFollowers, listFollowers, removeFollower, upsertFollower } from "./followers.js";
+import {
+  addInboxItem,
+  addMention,
+  carefulMode,
+  holdReason,
+  isBlocked,
+  removeMention,
+} from "./moderation.js";
 import { ensureActorKeyPairs } from "./keys.js";
 import { getOwner } from "./owner.js";
 import { getPhoto } from "./photos.js";
@@ -39,7 +48,7 @@ import {
   removeReaction,
   updateReply,
 } from "./interactions.js";
-import { getPostById, tombstonedAt } from "./posts.js";
+import { getPostById, isTombstoned, tombstonedAt } from "./posts.js";
 import { htmlToText } from "./text.js";
 import { bioToHtml, getProfile } from "./profile.js";
 import { captionToHtml } from "./tags.js";
@@ -62,6 +71,8 @@ export interface SiteFederation {
   buildNote(ctx: Context<void>, postId: string): Note | null;
   /** The ActivityPub actor for the owner, or null if the identifier is not the owner. */
   buildActor(ctx: Context<void>, identifier: string): Promise<Person | null>;
+  /** The Note for one of the owner's own replies, by the last path segment of its id. */
+  buildOwnerReply(ctx: Context<void>, id: string): Note | null;
 }
 
 export function createSiteFederation(deps: FederationDeps): SiteFederation {
@@ -124,11 +135,12 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
   federation
     .setInboxListeners("/users/{identifier}/inbox", "/inbox")
     .on(Follow, async (ctx, follow) => {
-      if (follow.id == null || follow.objectId == null) return;
+      if (follow.id == null || follow.objectId == null || isBlocked(db, follow.actorId)) return;
       const target = ctx.parseUri(follow.objectId);
       if (target?.type !== "actor" || !ownerFor(target.identifier)) return;
       const remote = await follow.getActor(ctx);
-      if (remote?.id == null || remote.inboxId == null) return;
+      if (remote?.id == null || remote.inboxId == null || isBlocked(db, remote.id)) return;
+      const isNew = !listFollowers(db).some((x) => x.actorId === remote.id!.href);
       const name = remote.preferredUsername?.toString() ?? remote.id.pathname.split("/").filter(Boolean).pop() ?? "";
       upsertFollower(
         db,
@@ -142,7 +154,7 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
         },
         now(),
       );
-      // Everyone is accepted for now; blocking arrives with moderation.
+      if (isNew) addInboxItem(db, "follower", remote.id.href, now());
       await ctx.sendActivity(
         { identifier: target.identifier },
         remote,
@@ -165,19 +177,47 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
     .on(Like, (ctx, like) => react(ctx, like, "like"))
     .on(Announce, (ctx, announce) => react(ctx, announce, "boost"))
     .on(Create, async (ctx, create) => {
+      if (isBlocked(db, create.actorId)) return;
       const note = await create.getObject(ctx);
       if (!(note instanceof Note || note instanceof Article) || !authentic(create.actorId, note)) return;
+      if (isTombstoned(db, "reply", note.id!.href)) return;
       const target = replyTarget(ctx, note.replyTargetId);
-      if (!target) return;
-      // Only replies anyone could read are shown: Public (to) or Unlisted (cc). Followers-only and direct are dropped.
+      const owner = getOwner(db);
+      if (!owner) return;
+      const html = String(note.content ?? "");
+      const text = htmlToText(html);
+      if (!text) return;
+      const who = await describe(create.actorId!, () => create.getActor(ctx));
+      const published = note.published ? Number(note.published.epochMilliseconds) : now();
+
+      if (!target) {
+        // Not an answer to anything of ours. If it names us it goes to the owner's inbox, and only there.
+        const ours = ctx.getActorUri(owner.fediverseName);
+        const audience = [...create.toIds, ...create.ccIds, ...note.toIds, ...note.ccIds];
+        let mentioned = audience.some((u) => u.href === ours.href);
+        for await (const tag of note.getTags(ctx)) {
+          if (tag instanceof Mention && tag.href?.href === ours.href) mentioned = true;
+        }
+        if (mentioned) {
+          addMention(db, {
+            id: note.id!.href,
+            actorId: create.actorId!.href,
+            handle: who.handle,
+            name: who.name,
+            url: linkOf(note),
+            content: text,
+            createdAt: now(),
+          });
+        }
+        return;
+      }
+
+      // Only replies anyone could read are kept: Public (to) or Unlisted (cc). Followers-only and direct are dropped.
       const audience = [...create.toIds, ...create.ccIds, ...note.toIds, ...note.ccIds];
       if (!audience.some((u) => u.href === PUBLIC_COLLECTION.href)) return;
       if (target.reply && target.reply.postId !== target.postId) return;
-      const who = await describe(create.actorId!, () => create.getActor(ctx));
-      const text = htmlToText(String(note.content ?? ""));
-      if (!text) return;
-      const published = note.published ? Number(note.published.epochMilliseconds) : now();
-      addReply(
+      const reason = holdReason({ carefulMode: carefulMode(db), accountPublishedAt: who.publishedAt, now: now(), html });
+      const added = addReply(
         db,
         {
           id: note.id!.href,
@@ -189,11 +229,18 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
           url: linkOf(note),
           content: text,
           publishedAt: Math.min(published, now()),
+          status: reason ? "held" : "visible",
+          holdReason: reason,
+          inbox: who.inbox,
+          sharedInbox: who.sharedInbox,
+          toActor: null,
         },
         now(),
       );
+      if (added && reason) addInboxItem(db, "held_reply", note.id!.href, now());
     })
     .on(Update, async (ctx, update) => {
+      if (isBlocked(db, update.actorId)) return;
       const note = await update.getObject(ctx);
       if (!(note instanceof Note || note instanceof Article) || !authentic(update.actorId, note)) return;
       const existing = findReply(db, note.id!.href);
@@ -209,7 +256,8 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
         forgetActor(db, del.actorId.href);
         return;
       }
-      deleteReply(db, del.objectId.href, del.actorId.href);
+      deleteReply(db, del.objectId.href, del.actorId.href, now());
+      removeMention(db, del.objectId.href, del.actorId.href);
     });
 
   /** The Post a URL refers to, if it is one of ours. */
@@ -242,11 +290,26 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
     return /^https?:\/\//.test(href) ? href : (note.id?.href ?? "");
   };
 
+  interface Described {
+    handle: string;
+    name: string;
+    /** When the remote account was created, if the server says. */
+    publishedAt: number | null;
+    inbox: string | null;
+    sharedInbox: string | null;
+  }
+
   async function describe(
     actorId: URL,
-    load: () => Promise<{ preferredUsername?: unknown; name?: unknown } | null>,
-  ): Promise<{ handle: string; name: string }> {
-    let actor: { preferredUsername?: unknown; name?: unknown } | null = null;
+    load: () => Promise<{
+      preferredUsername?: unknown;
+      name?: unknown;
+      published?: { epochMilliseconds: number } | null;
+      inboxId?: URL | null;
+      endpoints?: { sharedInbox?: URL | null } | null;
+    } | null>,
+  ): Promise<Described> {
+    let actor: Awaited<ReturnType<typeof load>> = null;
     try {
       actor = await load();
     } catch {
@@ -254,7 +317,13 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
     }
     const fallback = actorId.pathname.split("/").filter(Boolean).pop() ?? actorId.host;
     const username = actor?.preferredUsername ? String(actor.preferredUsername) : fallback;
-    return { handle: `@${username}@${actorId.host}`, name: actor?.name ? String(actor.name) : username };
+    return {
+      handle: `@${username}@${actorId.host}`,
+      name: actor?.name ? String(actor.name) : username,
+      publishedAt: actor?.published ? Number(actor.published.epochMilliseconds) : null,
+      inbox: actor?.inboxId?.href ?? null,
+      sharedInbox: actor?.endpoints?.sharedInbox?.href ?? null,
+    };
   }
 
   async function react(
@@ -262,7 +331,7 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
     activity: Like | Announce,
     kind: "like" | "boost",
   ): Promise<void> {
-    if (!activity.actorId) return;
+    if (!activity.actorId || isBlocked(db, activity.actorId)) return;
     const postId = ownPost(ctx, activity.objectId);
     if (!postId) return;
     const who = await describe(activity.actorId, () => activity.getActor(ctx as never));
@@ -273,7 +342,9 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
     .setFollowersDispatcher("/users/{identifier}/followers", (ctx, identifier) => {
       if (!ownerFor(identifier)) return null;
       return {
-        items: listFollowers(db).map((f) => ({
+        items: listFollowers(db)
+          .filter((f) => !isBlocked(db, f.actorId))
+          .map((f) => ({
           id: new URL(f.actorId),
           inboxId: new URL(f.inbox),
           endpoints: f.sharedInbox ? { sharedInbox: new URL(f.sharedInbox) } : null,
@@ -291,8 +362,33 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
         deleted: instant(deletedAt),
       });
     }
-    return buildNote(ctx, values.id);
+    return buildNote(ctx, values.id) ?? buildOwnerReply(ctx, values.id);
   });
+
+  /** One of the owner's own text-only replies to somebody else's reply. */
+  function buildOwnerReply(ctx: Context<void>, id: string): Note | null {
+    const owner = getOwner(db);
+    const reply = findReply(db, `${origin}/posts/${id}`);
+    if (!owner || !reply || reply.actorId !== ctx.getActorUri(owner.fediverseName).href || !reply.parentId) return null;
+    const parent = findReply(db, reply.parentId);
+    const followers = ctx.getFollowersUri(owner.fediverseName);
+    const mentioned = parent ? new URL(parent.actorId) : null;
+    const mention = mentioned
+      ? `<span class="h-card"><a href="${escapeHtml(mentioned.href)}" class="u-url mention">${escapeHtml(parent!.handle.split("@").slice(0, 2).join("@"))}</a></span> `
+      : "";
+    const body = captionToHtml(reply.content, (tag) => `${origin}/tags/${encodeURIComponent(tag)}`, escapeHtml);
+    return new Note({
+      id: ctx.getObjectUri(Note, { id }),
+      attribution: ctx.getActorUri(owner.fediverseName),
+      replyTarget: new URL(reply.parentId),
+      content: body.replace(/^<p>/, `<p>${mention}`) || `<p>${mention}</p>`,
+      url: new URL(`/photos/${getPostById(db, reply.postId)?.photoId ?? ""}`, origin),
+      published: instant(reply.publishedAt),
+      to: PUBLIC_COLLECTION,
+      ccs: [...(mentioned ? [mentioned] : []), followers],
+      tags: mentioned ? [new Mention({ name: parent!.handle, href: mentioned })] : [],
+    });
+  }
 
   function buildNote(ctx: Context<void>, postId: string): Note | null {
     const post = getPostById(db, postId);
@@ -327,7 +423,7 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
     });
   }
 
-  return { federation, buildNote, buildActor };
+  return { federation, buildNote, buildActor, buildOwnerReply };
 }
 
 function ownerCreatedAt(db: DatabaseSync): number {

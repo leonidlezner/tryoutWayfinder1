@@ -129,11 +129,11 @@ export function deletePost(db: DatabaseSync, photoId: string, now: number): Post
   return post;
 }
 
-export function recordTombstone(db: DatabaseSync, kind: "photo" | "post", id: string, now: number): void {
+export function recordTombstone(db: DatabaseSync, kind: "photo" | "post" | "reply", id: string, now: number): void {
   db.prepare("INSERT OR IGNORE INTO tombstones (kind, id, deleted_at) VALUES (?, ?, ?)").run(kind, id, now);
 }
 
-export function tombstonedAt(db: DatabaseSync, kind: "photo" | "post", id: string): number | null {
+export function tombstonedAt(db: DatabaseSync, kind: "photo" | "post" | "reply", id: string): number | null {
   const row = db.prepare("SELECT deleted_at FROM tombstones WHERE kind = ? AND id = ?").get(kind, id) as
     | { deleted_at: number }
     | undefined;
@@ -162,6 +162,6 @@ export function countPublicPosts(db: DatabaseSync): number {
   return row.n;
 }
 
-export function isTombstoned(db: DatabaseSync, kind: "photo" | "post", id: string): boolean {
+export function isTombstoned(db: DatabaseSync, kind: "photo" | "post" | "reply", id: string): boolean {
   return tombstonedAt(db, kind, id) !== null;
 }

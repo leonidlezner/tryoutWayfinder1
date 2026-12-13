@@ -39,7 +39,12 @@ export function adminLayout(
   const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
   return `${head(title)}<body><header>
 <nav>${tabs
-    .map((t) => `<a href="${t.href}"${t.key === active ? ' aria-current="page"' : ""}>${t.label}</a>`)
+    .map(
+      (t) =>
+        `<a href="${t.href}"${t.key === active ? ' aria-current="page"' : ""}>${t.label}${
+          t.key === "inbox" && session.unread ? ` <span class="badge">${session.unread}</span>` : ""
+        }</a>`,
+    )
     .join("")}</nav>
 <div class="account"><a href="/admin/followers"${active === "followers" ? ' aria-current="page"' : ""}>Followers</a>
 <a href="/admin/profile"${active === "profile" ? ' aria-current="page"' : ""}>Profile</a>
@@ -89,6 +94,13 @@ fieldset{border:1px solid #ddd;border-radius:4px;margin:12px 0}
 .composer{max-width:640px}button.primary,.danger-button{background:#222;color:#fff;border-color:#222}
 .danger-button{background:#a00;border-color:#a00}form.danger{margin-top:20px}td.actions a{margin-right:8px}
 .muted{color:#777}
+.mod-reply{border:1px solid #e5e5e5;border-radius:6px;padding:10px 12px;margin:10px 0}
+.mod-reply header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mod-reply .text{white-space:pre-line;overflow-wrap:anywhere;margin:6px 0}.reason{color:#a60;margin:4px 0}
+.actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.inline-form{display:inline}
+.block-domain{display:inline-flex;gap:4px}.block-domain input{width:130px;padding:4px}
+.reply-form{margin-top:8px;max-width:520px}.feed{list-style:none;padding:0}.feed li{margin:8px 0}
+.careful{margin-bottom:16px}.pill.hold{background:#ffe0b3}
 .notice{background:#e8f5e9;padding:8px;border-radius:4px}
 .link-row{display:grid;grid-template-columns:1fr 2fr auto;gap:10px;align-items:end}
 .profile-img{display:block;max-width:100%;height:auto;margin:6px 0}.profile-img.avatar{width:96px;border-radius:50%}.profile-img.header{max-height:120px;width:auto}

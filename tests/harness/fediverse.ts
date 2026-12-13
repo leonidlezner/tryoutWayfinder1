@@ -37,7 +37,12 @@ export interface FediverseServer {
 export async function startFediverseServer(
   name: string,
   ourActorKeyPem: () => Promise<string>,
+  options: {
+    /** When the account was created, as an ISO date, or null if the server does not say. Default: long ago. */
+    published?: string | null;
+  } = {},
 ): Promise<FediverseServer> {
+  const published = options.published === undefined ? "2020-01-01T00:00:00Z" : options.published;
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
   const received: Delivery[] = [];
@@ -50,6 +55,7 @@ export async function startFediverseServer(
     type: "Person",
     preferredUsername: name,
     name: name[0]!.toUpperCase() + name.slice(1),
+    ...(published ? { published } : {}),
     inbox: `${origin}/users/${name}/inbox`,
     endpoints: { sharedInbox: `${origin}/inbox` },
     publicKey: { id: `${origin}/users/${name}#main-key`, owner: `${origin}/users/${name}`, publicKeyPem: publicPem },

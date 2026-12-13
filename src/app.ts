@@ -6,7 +6,7 @@ import type { Federation } from "@fedify/fedify";
 import type { SerialQueue } from "./jobs.js";
 import type { Publisher } from "./publisher.js";
 import { getOwner } from "./owner.js";
-import { reactionsFor, replyTree } from "./interactions.js";
+import { findReply, reactionsFor, replyTree } from "./interactions.js";
 import { getPhoto, type PhotoService } from "./photos.js";
 import {
   countPublicPosts,
@@ -166,6 +166,12 @@ export function createApp(ctx: AppContext): Hono {
       return c.html(goneOrMissingPage(chrome(), "Gone", "This post has been removed."), 410);
     }
     const post = getPostById(ctx.db, id);
+    if (!post) {
+      // One of the owner's own replies: send readers to the photo it belongs to.
+      const own = findReply(ctx.db, `${ctx.origin}/posts/${id}`);
+      const ownerPost = own ? getPostById(ctx.db, own.postId) : null;
+      if (ownerPost) return c.redirect(`/photos/${ownerPost.photoId}`, 302);
+    }
     return renderPhotoPage(c, post, post?.photoId ?? "");
   });
 

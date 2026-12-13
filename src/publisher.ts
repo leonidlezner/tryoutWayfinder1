@@ -3,6 +3,7 @@ import { Create, Delete, Note, PUBLIC_COLLECTION, Tombstone, Update } from "@fed
 import { Temporal } from "temporal-polyfill";
 import type { DatabaseSync } from "node:sqlite";
 import { getOwner } from "./owner.js";
+import type { ReplyRecord } from "./interactions.js";
 import type { Post } from "./posts.js";
 
 /** Turns changes to Posts and the profile into activities delivered to followers. */
@@ -10,12 +11,18 @@ export interface Publisher {
   postSaved(post: Post, isNew: boolean): Promise<void>;
   postDeleted(post: Post, deletedAt: number): Promise<void>;
   profileUpdated(): Promise<void>;
+  /** The owner answered somebody's reply: deliver it to them and to followers. */
+  ownerReplied(reply: ReplyRecord): Promise<void>;
+  /** The owner took a reply back. */
+  ownerReplyDeleted(reply: ReplyRecord, deletedAt: number): Promise<void>;
 }
 
 export const noopPublisher: Publisher = {
   postSaved: async () => undefined,
   postDeleted: async () => undefined,
   profileUpdated: async () => undefined,
+  ownerReplied: async () => undefined,
+  ownerReplyDeleted: async () => undefined,
 };
 
 export function createPublisher(deps: { db: DatabaseSync; site: SiteFederation; origin: string }): Publisher {
@@ -80,6 +87,66 @@ export function createPublisher(deps: { db: DatabaseSync; site: SiteFederation; 
             cc: ctx.getFollowersUri(owner.fediverseName),
           }),
         );
+      }),
+
+    ownerReplied: (reply) =>
+      guarded("a reply", async () => {
+        const owner = getOwner(db);
+        if (!owner) return;
+        const ctx = context();
+        const id = reply.id.split("/").pop()!;
+        const note = site.buildOwnerReply(ctx, id);
+        if (!note) return;
+        const activity = new Create({
+          id: new URL("#create", note.id!),
+          actor: ctx.getActorUri(owner.fediverseName),
+          object: note,
+          tos: note.toIds,
+          ccs: note.ccIds,
+          published: instant(reply.publishedAt),
+        });
+        const sender = { identifier: owner.fediverseName };
+        if (reply.toActor && reply.inbox) {
+          await ctx.sendActivity(
+            sender,
+            {
+              id: new URL(reply.toActor),
+              inboxId: new URL(reply.inbox),
+              endpoints: reply.sharedInbox ? { sharedInbox: new URL(reply.sharedInbox) } : null,
+            },
+            activity,
+          );
+        }
+        await ctx.sendActivity(sender, "followers", activity);
+      }),
+
+    ownerReplyDeleted: (reply, deletedAt) =>
+      guarded("a reply deletion", async () => {
+        const owner = getOwner(db);
+        if (!owner) return;
+        const ctx = context();
+        const id = reply.id.split("/").pop()!;
+        const noteUri = ctx.getObjectUri(Note, { id });
+        const activity = new Delete({
+          id: new URL("#delete", noteUri),
+          actor: ctx.getActorUri(owner.fediverseName),
+          object: new Tombstone({ id: noteUri, formerType: Note, deleted: instant(deletedAt) }),
+          to: PUBLIC_COLLECTION,
+          cc: ctx.getFollowersUri(owner.fediverseName),
+        });
+        const sender = { identifier: owner.fediverseName };
+        if (reply.toActor && reply.inbox) {
+          await ctx.sendActivity(
+            sender,
+            {
+              id: new URL(reply.toActor),
+              inboxId: new URL(reply.inbox),
+              endpoints: reply.sharedInbox ? { sharedInbox: new URL(reply.sharedInbox) } : null,
+            },
+            activity,
+          );
+        }
+        await ctx.sendActivity(sender, "followers", activity);
       }),
 
     profileUpdated: () =>

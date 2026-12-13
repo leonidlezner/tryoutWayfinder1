@@ -153,6 +153,38 @@ const migrations: { version: number; sql: string }[] = [
     CREATE INDEX replies_actor ON replies (actor_id);
     CREATE INDEX reactions_actor ON reactions (actor_id);`,
   },
+  {
+    version: 8,
+    sql: `ALTER TABLE replies ADD COLUMN status TEXT NOT NULL DEFAULT 'visible' CHECK (status IN ('visible', 'held', 'hidden'));
+    ALTER TABLE replies ADD COLUMN hold_reason TEXT;
+    ALTER TABLE replies ADD COLUMN inbox TEXT;
+    ALTER TABLE replies ADD COLUMN shared_inbox TEXT;
+    ALTER TABLE replies ADD COLUMN to_actor TEXT;
+    CREATE TABLE blocks (
+      kind TEXT NOT NULL CHECK (kind IN ('account', 'domain')),
+      value TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (kind, value)
+    ) STRICT;
+    CREATE TABLE mentions (
+      id TEXT PRIMARY KEY,
+      actor_id TEXT NOT NULL,
+      handle TEXT NOT NULL,
+      name TEXT NOT NULL,
+      url TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX mentions_actor ON mentions (actor_id);
+    CREATE TABLE inbox_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL CHECK (kind IN ('follower', 'mention', 'held_reply')),
+      ref TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      read_at INTEGER,
+      UNIQUE (kind, ref)
+    ) STRICT;`,
+  },
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {
