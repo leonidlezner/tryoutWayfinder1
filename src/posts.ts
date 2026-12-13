@@ -75,6 +75,11 @@ export function validatePostInput(input: PostInput): string[] {
   return errors;
 }
 
+export function getPostById(db: DatabaseSync, id: string): Post | null {
+  const row = db.prepare("SELECT * FROM posts WHERE id = ?").get(id) as Row | undefined;
+  return row ? toPost(db, row) : null;
+}
+
 export function getPostByPhoto(db: DatabaseSync, photoId: string): Post | null {
   const row = db.prepare("SELECT * FROM posts WHERE photo_id = ?").get(photoId) as Row | undefined;
   return row ? toPost(db, row) : null;

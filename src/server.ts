@@ -16,7 +16,7 @@ export interface RunningApp {
 
 export async function startApp(
   config: Config,
-  deps: { now?: () => number; pageSize?: number; maxRequestBytes?: number } = {},
+  deps: { now?: () => number; pageSize?: number; maxRequestBytes?: number; allowPrivateNetworks?: boolean } = {},
 ): Promise<RunningApp> {
   const db = openDatabase(config.dataDir);
   const now = deps.now ?? Date.now;
@@ -26,6 +26,9 @@ export async function startApp(
   await photos.recover();
   const app = createApp({
     hostname: config.hostname,
+    origin: config.publicOrigin,
+    queue,
+    allowPrivateNetworks: deps.allowPrivateNetworks ?? false,
     db,
     now,
     cookieSecure: config.cookieSecure,

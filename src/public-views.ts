@@ -7,16 +7,37 @@ export interface StreamItem {
   photo: Photo;
 }
 
-const head = (title: string, opts: { noindex?: boolean } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
+/** What every public page shows around its content. */
+export interface Chrome {
+  hostname: string;
+  origin: string;
+  /** The owner's Handle, e.g. @ansel@photos.example, once an owner exists. */
+  handle?: string;
+  profileHref?: string;
+}
+
+export interface LayoutOptions {
+  noindex?: boolean;
+  /** The ActivityPub document that describes this page, advertised with rel="alternate". */
+  activityPubUrl?: string;
+  canonicalUrl?: string;
+}
+
+const head = (title: string, opts: LayoutOptions = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">${
   opts.noindex ? '\n<meta name="robots" content="noindex,nofollow">' : ""
+}${opts.canonicalUrl ? `\n<link rel="canonical" href="${h(opts.canonicalUrl)}">` : ""}${
+  opts.activityPubUrl ? `\n<link rel="alternate" type="application/activity+json" href="${h(opts.activityPubUrl)}">` : ""
 }
 <title>${h(title)}</title>
 <link rel="stylesheet" href="/static/site.css"></head>`;
 
-export function siteLayout(hostname: string, title: string, body: string, opts: { noindex?: boolean } = {}): string {
+export function siteLayout(chrome: Chrome, title: string, body: string, opts: LayoutOptions = {}): string {
+  const handle = chrome.handle && chrome.profileHref
+    ? `<a class="handle" href="${h(chrome.profileHref)}">${h(chrome.handle)}</a>`
+    : "";
   return `${head(title, opts)}<body>
-<header class="top"><a class="site" href="/">${h(hostname)}</a><nav><a href="/">Stream</a></nav></header>
+<header class="top"><a class="site" href="/">${h(chrome.hostname)}</a><nav><a href="/">Stream</a></nav>${handle}</header>
 <main>${body}</main></body></html>`;
 }
 
@@ -51,16 +72,16 @@ function pageLinks(current: number, pages: number): string {
   return `<nav class="pager" aria-label="Pages">${prev}${items.join("")}${next}</nav>`;
 }
 
-export function streamPage(hostname: string, items: StreamItem[], page: number, pages: number): string {
+export function streamPage(chrome: Chrome, items: StreamItem[], page: number, pages: number): string {
   const body = items.length
     ? `<div class="rows">${items.map(tile).join("")}</div>${pages > 1 ? pageLinks(page, pages) : ""}`
     : '<p class="muted">No photos yet.</p>';
-  return siteLayout(hostname, hostname, body);
+  return siteLayout(chrome, chrome.hostname, body);
 }
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
 
-export function photoPage(hostname: string, { post, photo }: StreamItem): string {
+export function photoPage(chrome: Chrome, { post, photo }: StreamItem): string {
   const d = photo.derivatives!;
   const m = photo.metadata;
   const details: [string, string][] = [];
@@ -79,11 +100,44 @@ export function photoPage(hostname: string, { post, photo }: StreamItem): string
 <div class="caption">${post.caption ? h(post.caption) : ""}</div>
 <aside><h2>Details</h2><dl>${details.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join("")}</dl></aside>
 </div></article>`;
-  return siteLayout(hostname, `${title} · ${hostname}`, body, { noindex: post.visibility === "unlisted" });
+  return siteLayout(chrome, `${title} · ${chrome.hostname}`, body, {
+    noindex: post.visibility === "unlisted",
+    activityPubUrl: `${chrome.origin}/posts/${post.id}`,
+    canonicalUrl: `${chrome.origin}/photos/${photo.id}`,
+  });
 }
 
-export const goneOrMissingPage = (hostname: string, title: string, message: string): string =>
-  siteLayout(hostname, title, `<h1>${h(title)}</h1><p class="muted">${h(message)}</p>`, { noindex: true });
+export const goneOrMissingPage = (chrome: Chrome, title: string, message: string): string =>
+  siteLayout(chrome, title, `<h1>${h(title)}</h1><p class="muted">${h(message)}</p>`, { noindex: true });
+
+export interface ProfileView {
+  displayName: string;
+  handle: string;
+  bioHtml: string;
+  avatarUrl: string | null;
+  headerUrl: string | null;
+  links: { label: string; url: string; verified: boolean }[];
+}
+
+export function profilePage(chrome: Chrome, profile: ProfileView, actorUrl: string): string {
+  const links = profile.links
+    .map(
+      (l) =>
+        `<li><span class="label">${h(l.label)}</span> <a rel="me nofollow noopener" href="${h(l.url)}">${h(l.url.replace(/^https?:\/\//, ""))}</a>${
+          l.verified ? ' <span class="verified" title="This site links back to this profile">&#10003; Verified</span>' : ""
+        }</li>`,
+    )
+    .join("");
+  const body = `<article class="profile">
+${profile.headerUrl ? `<img class="banner" src="${h(profile.headerUrl)}" alt="" width="1500" height="500">` : ""}
+<div class="who">${profile.avatarUrl ? `<img class="avatar" src="${h(profile.avatarUrl)}" alt="" width="96" height="96">` : ""}
+<div><h1>${h(profile.displayName)}</h1><p class="handle-line">${h(profile.handle)}</p></div></div>
+${profile.bioHtml ? `<div class="bio">${profile.bioHtml}</div>` : ""}
+${links ? `<ul class="links">${links}</ul>` : ""}
+<p class="muted">Follow from any Mastodon, Pixelfed or other fediverse account by searching for ${h(profile.handle)}.</p>
+</article>`;
+  return siteLayout(chrome, `${profile.displayName} (${profile.handle})`, body, { activityPubUrl: actorUrl });
+}
 
 function buildSiteCss(): string {
   let aspect = "";
@@ -109,6 +163,15 @@ ${aspect}.pager{display:flex;gap:10px;justify-content:center;margin-top:24px}
 .caption{white-space:pre-line;overflow-wrap:anywhere}
 dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:14px}dt{color:#777}dd{margin:0}
 h2{font-size:16px;margin:0 0 8px}
+.top .handle{margin-left:auto;color:#555;text-decoration:none;font-size:14px}
+.profile{max-width:720px;margin:0 auto}
+.banner{display:block;width:100%;height:auto;border-radius:6px}
+.who{display:flex;gap:16px;align-items:center;margin:16px 0}
+.avatar{border-radius:50%;object-fit:cover;width:96px;height:96px}
+.who h1{margin:0}.handle-line{margin:2px 0 0;color:#666}
+.bio{overflow-wrap:anywhere}.bio p{margin:0 0 8px}
+.links{list-style:none;padding:0}.links li{margin:4px 0}.links .label{color:#777;margin-right:6px}
+.verified{color:#1a7f37;font-size:13px}
 .muted{color:#777}
 @media (max-width:700px){.cols{grid-template-columns:1fr}main{padding:12px}}
 `;

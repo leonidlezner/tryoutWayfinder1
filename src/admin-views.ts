@@ -1,6 +1,7 @@
 import { escapeHtml as h } from "./html.js";
 import type { Photo, UploadResult } from "./photos.js";
 import { MAX_ALT_TEXT, MAX_CAPTION, type Post, type PostInput } from "./posts.js";
+import { MAX_BIO, MAX_DISPLAY_NAME, MAX_LINKS, MAX_LINK_LABEL, type Profile } from "./profile.js";
 import type { Session } from "./sessions.js";
 
 export type Tab = "library" | "albums" | "inbox";
@@ -30,7 +31,7 @@ ${error ? `<p class="error" role="alert">${h(error)}</p>` : ""}
 
 export function adminLayout(
   title: string,
-  active: Tab | "sessions",
+  active: Tab | "sessions" | "profile",
   session: Session,
   body: string,
 ): string {
@@ -39,7 +40,8 @@ export function adminLayout(
 <nav>${tabs
     .map((t) => `<a href="${t.href}"${t.key === active ? ' aria-current="page"' : ""}>${t.label}</a>`)
     .join("")}</nav>
-<div class="account"><a href="/admin/sessions"${active === "sessions" ? ' aria-current="page"' : ""}>Sessions</a>
+<div class="account"><a href="/admin/profile"${active === "profile" ? ' aria-current="page"' : ""}>Profile</a>
+<a href="/admin/sessions"${active === "sessions" ? ' aria-current="page"' : ""}>Sessions</a>
 <form method="post" action="/admin/logout">${csrf}<button type="submit">Sign out</button></form></div>
 </header><main>${body}</main></body></html>`;
 }
@@ -85,6 +87,10 @@ fieldset{border:1px solid #ddd;border-radius:4px;margin:12px 0}
 .composer{max-width:640px}button.primary,.danger-button{background:#222;color:#fff;border-color:#222}
 .danger-button{background:#a00;border-color:#a00}form.danger{margin-top:20px}td.actions a{margin-right:8px}
 .muted{color:#777}
+.notice{background:#e8f5e9;padding:8px;border-radius:4px}
+.link-row{display:grid;grid-template-columns:1fr 2fr auto;gap:10px;align-items:end}
+.profile-img{display:block;max-width:100%;height:auto;margin:6px 0}.profile-img.avatar{width:96px;border-radius:50%}.profile-img.header{max-height:120px;width:auto}
+td.thumb img{display:block}
 .state{padding:1px 8px;border-radius:9px;background:#eee;font-size:13px}
 .state.ready{background:#d9f2dc}.state.processing{background:#fff0c2}.state.failed{background:#fbd3d3}
 td.thumb{width:60px}.upload{margin-bottom:16px}.rejected{color:#a00}.duplicate{color:#a60}
@@ -195,4 +201,55 @@ ${post ? `<li>Its ${post.visibility === "public" ? "public" : "unlisted"} post w
 </ul>
 <form method="post" action="/admin/photos/${h(photo.id)}/delete">${csrf}<input type="hidden" name="confirm" value="delete">
 <button type="submit" class="danger-button">Delete permanently</button> <a href="/admin">Cancel</a></form>`;
+}
+
+export interface ProfileFormValues {
+  displayName: string;
+  bio: string;
+  links: { label: string; url: string }[];
+  discoverable: boolean;
+  indexable: boolean;
+}
+
+export function profilePage(
+  profile: Profile,
+  handle: string,
+  session: Session,
+  values: ProfileFormValues,
+  errors: string[] = [],
+  notice?: string,
+): string {
+  const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
+  const slots = Array.from({ length: MAX_LINKS }, (_, i) => {
+    const link = values.links[i] ?? { label: "", url: "" };
+    const saved = profile.links.find((l) => l.url === link.url && link.url !== "");
+    const status = saved
+      ? saved.verifiedAt !== null
+        ? '<span class="state ready">Verified</span>'
+        : saved.checkedAt !== null
+          ? '<span class="state failed">Not verified</span>'
+          : '<span class="state processing">Checking…</span>'
+      : "";
+    return `<div class="link-row"><label>Label <input name="link${i + 1}_label" value="${h(link.label)}" maxlength="${MAX_LINK_LABEL}"></label>
+<label>Address <input name="link${i + 1}_url" value="${h(link.url)}" placeholder="https://"></label>${status}</div>`;
+  }).join("");
+  const image = (kind: "avatar" | "header", name: string | null, label: string) => `<fieldset><legend>${label}</legend>
+${name ? `<img class="profile-img ${kind}" src="/media/${h(name)}" alt="">` : '<p class="muted">None set.</p>'}
+<label>Upload a new one <input type="file" name="${kind}" accept="image/jpeg,image/png,image/webp"></label>
+${name ? `<label class="inline"><input type="checkbox" name="remove_${kind}"> Remove</label>` : ""}</fieldset>`;
+  return `<h1>Profile</h1>
+<p class="muted">This is how you appear on the fediverse as <strong>${h(handle)}</strong>. Changes show up immediately on your profile page and in the actor document other servers read.</p>
+${notice ? `<p class="notice" role="status">${h(notice)}</p>` : ""}
+${errors.length ? `<ul class="error" role="alert">${errors.map((e) => `<li>${h(e)}</li>`).join("")}</ul>` : ""}
+<form method="post" action="/admin/profile" enctype="multipart/form-data" class="composer">${csrf}
+<label>Display name <input name="display_name" value="${h(values.displayName)}" maxlength="${MAX_DISPLAY_NAME}"></label>
+<label>Bio <span class="muted">(plain text, up to ${MAX_BIO} characters)</span><textarea name="bio" rows="4" maxlength="${MAX_BIO}">${h(values.bio)}</textarea></label>
+${image("avatar", profile.avatar, "Profile picture (cropped square)")}
+${image("header", profile.header, "Header image (cropped 3:1)")}
+<fieldset><legend>Links</legend>
+<p class="muted">Up to ${MAX_LINKS}. A link is marked verified when its page links back to your profile with <code>rel="me"</code>.</p>${slots}</fieldset>
+<label class="inline"><input type="checkbox" name="discoverable"${values.discoverable ? " checked" : ""}> Suggest my account to other people (discoverable)</label>
+<label class="inline"><input type="checkbox" name="indexable"${values.indexable ? " checked" : ""}> Allow my public posts to be found by search (indexable)</label>
+<button type="submit" class="primary">Save profile</button></form>
+<form method="post" action="/admin/profile/verify">${csrf}<button type="submit">Check links again</button></form>`;
 }

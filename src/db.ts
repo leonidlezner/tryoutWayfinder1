@@ -88,6 +88,32 @@ const migrations: { version: number; sql: string }[] = [
       PRIMARY KEY (kind, id)
     ) STRICT;`,
   },
+  {
+    version: 5,
+    sql: `CREATE TABLE actor_keys (
+      algorithm TEXT PRIMARY KEY CHECK (algorithm IN ('rsa', 'ed25519')),
+      private_jwk TEXT NOT NULL,
+      public_jwk TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE profile (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      display_name TEXT NOT NULL DEFAULT '',
+      bio TEXT NOT NULL DEFAULT '',
+      avatar TEXT,
+      header TEXT,
+      discoverable INTEGER NOT NULL DEFAULT 1,
+      indexable INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE profile_links (
+      position INTEGER PRIMARY KEY CHECK (position BETWEEN 0 AND 3),
+      label TEXT NOT NULL,
+      url TEXT NOT NULL,
+      verified_at INTEGER,
+      checked_at INTEGER
+    ) STRICT;`,
+  },
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

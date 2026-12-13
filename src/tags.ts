@@ -28,3 +28,26 @@ export function extractHashtags(caption: string): Hashtag[] {
   }
   return out;
 }
+
+/** The caption as HTML for ActivityPub: escaped text, line breaks, and hashtags as links to their tag page. */
+export function captionToHtml(caption: string, tagUrl: (tag: string) => string, escape: (s: string) => string): string {
+  const paragraphs = caption
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return paragraphs
+    .map((paragraph) => {
+      let out = "";
+      let last = 0;
+      for (const m of paragraph.matchAll(HASHTAG)) {
+        const display = m[1]!;
+        if (/^\d+$/.test(display) || display.length > MAX_TAG_LENGTH) continue;
+        out += escape(paragraph.slice(last, m.index));
+        out += `<a href="${escape(tagUrl(normalizeTag(display)))}" class="mention hashtag" rel="tag">#<span>${escape(display)}</span></a>`;
+        last = m.index + m[0].length;
+      }
+      out += escape(paragraph.slice(last));
+      return `<p>${out.replace(/\n/g, "<br>")}</p>`;
+    })
+    .join("");
+}

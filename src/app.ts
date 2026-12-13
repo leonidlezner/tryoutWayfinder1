@@ -1,37 +1,111 @@
 import type { DatabaseSync } from "node:sqlite";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { registerAdmin } from "./admin.js";
 import { schemaVersion } from "./db.js";
-import { escapeHtml } from "./html.js";
+import { createSiteFederation } from "./federation.js";
+import type { SerialQueue } from "./jobs.js";
+import { getOwner } from "./owner.js";
 import { getPhoto, type PhotoService } from "./photos.js";
-import { countPublicPosts, getPostByPhoto, isTombstoned, listPublicPosts } from "./posts.js";
-import { goneOrMissingPage, photoPage, SITE_CSS, streamPage } from "./public-views.js";
-import type { MediaStore } from "./storage.js";
+import {
+  countPublicPosts,
+  getPostById,
+  getPostByPhoto,
+  isTombstoned,
+  listPublicPosts,
+  type Post,
+} from "./posts.js";
+import { bioToHtml, getProfile } from "./profile.js";
+import {
+  goneOrMissingPage,
+  photoPage,
+  profilePage,
+  SITE_CSS,
+  streamPage,
+  type Chrome,
+} from "./public-views.js";
 import { baseSecurityHeaders, publicHeaders } from "./security.js";
+import type { MediaStore } from "./storage.js";
+import { createRequire } from "node:module";
 
 export interface AppContext {
   hostname: string;
+  /** Public https origin; every ActivityPub URL is built from it. */
+  origin: string;
   db: DatabaseSync;
   now: () => number;
   cookieSecure: boolean;
   trustProxy: boolean;
   store: MediaStore;
   photos: PhotoService;
+  queue: SerialQueue;
   pageSize: number;
   /** Largest accepted upload request body, in bytes. */
   maxRequestBytes: number;
+  /** Let the server contact private network addresses (only for tests; never in production). */
+  allowPrivateNetworks: boolean;
 }
+
+const packageVersion = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
+const PASS_THROUGH = "x-pass-through";
 
 export function createApp(ctx: AppContext): Hono {
   const app = new Hono();
+  const federation = createSiteFederation({ db: ctx.db, origin: ctx.origin, now: ctx.now });
   app.use("*", baseSecurityHeaders);
 
-  app.get("/healthz", (c) =>
-    c.json({ status: "ok", schemaVersion: schemaVersion(ctx.db) }),
+  const chrome = (): Chrome => {
+    const owner = getOwner(ctx.db);
+    return {
+      hostname: ctx.hostname,
+      origin: ctx.origin,
+      handle: owner ? `@${owner.fediverseName}@${ctx.hostname}` : undefined,
+      profileHref: owner ? `/users/${owner.fediverseName}` : undefined,
+    };
+  };
+
+  app.get("/healthz", (c) => c.json({ status: "ok", schemaVersion: schemaVersion(ctx.db) }));
+
+  // NodeInfo is served here, not by Fedify, because Fedify insists on usage statistics and this site
+  // deliberately publishes none. These routes come before the federation handoff below.
+  app.get("/.well-known/nodeinfo", (c) =>
+    c.json({
+      links: [
+        {
+          rel: "http://nodeinfo.diaspora.software/ns/schema/2.1",
+          href: `${ctx.origin}/nodeinfo/2.1`,
+        },
+      ],
+    }),
   );
+  app.get("/nodeinfo/2.1", (c) =>
+    c.json({
+      version: "2.1",
+      software: { name: "photo-site", version: packageVersion },
+      protocols: ["activitypub"],
+      services: { inbound: [], outbound: [] },
+      openRegistrations: false,
+      usage: { users: {} },
+      metadata: {},
+    }),
+  );
+
+  // Hand ActivityPub and WebFinger requests to Fedify. Anything it does not serve (other paths, or a browser
+  // asking for HTML at an actor or Post URL) falls through to the pages below, so one URL can be both.
+  app.use("*", async (c, next) => {
+    const passThrough = (status: number) => new Response(null, { status, headers: { [PASS_THROUGH]: "1" } });
+    const res = await federation.fetch(c.req.raw, {
+      contextData: undefined,
+      onNotFound: () => passThrough(404),
+      onNotAcceptable: () => passThrough(406),
+    });
+    if (res.headers.get(PASS_THROUGH)) return next();
+    return res;
+  });
 
   app.use("/", publicHeaders);
   app.use("/photos/*", publicHeaders);
+  app.use("/posts/*", publicHeaders);
+  app.use("/users/*", publicHeaders);
 
   app.get("/static/site.css", (c) =>
     c.body(SITE_CSS, 200, {
@@ -40,31 +114,62 @@ export function createApp(ctx: AppContext): Hono {
     }),
   );
 
+  const notFound = (c: Context) =>
+    c.html(goneOrMissingPage(chrome(), "Not found", "There is nothing here."), 404);
+
   app.get("/", (c) => {
     const raw = c.req.query("page");
     const page = raw === undefined ? 1 : /^\d+$/.test(raw) ? Number(raw) : 0;
     const total = countPublicPosts(ctx.db);
     const pages = Math.max(1, Math.ceil(total / ctx.pageSize));
-    if (page < 1 || page > pages) return c.html(goneOrMissingPage(ctx.hostname, "Not found", "There is nothing here."), 404);
+    if (page < 1 || page > pages) return notFound(c);
     const items = listPublicPosts(ctx.db, ctx.pageSize, (page - 1) * ctx.pageSize).flatMap((post) => {
       const photo = getPhoto(ctx.db, post.photoId);
       return photo?.derivatives ? [{ post, photo }] : [];
     });
-    return c.html(streamPage(ctx.hostname, items, page, pages));
+    return c.html(streamPage(chrome(), items, page, pages));
   });
+
+  const renderPhotoPage = (c: Context, post: Post | null, photoId: string) => {
+    const photo = /^[A-Za-z0-9_-]{12}$/.test(photoId) ? getPhoto(ctx.db, photoId) : null;
+    if (!photo || !photo.derivatives || !post) return notFound(c);
+    if (post.visibility === "unlisted") c.header("X-Robots-Tag", "noindex");
+    return c.html(photoPage(chrome(), { post, photo }));
+  };
 
   app.get("/photos/:id", (c) => {
     const id = c.req.param("id");
     if (isTombstoned(ctx.db, "photo", id)) {
-      return c.html(goneOrMissingPage(ctx.hostname, "Gone", "This photo has been removed."), 410);
+      return c.html(goneOrMissingPage(chrome(), "Gone", "This photo has been removed."), 410);
     }
-    const photo = /^[A-Za-z0-9_-]{12}$/.test(id) ? getPhoto(ctx.db, id) : null;
-    const post = photo ? getPostByPhoto(ctx.db, photo.id) : null;
-    if (!photo || !photo.derivatives || !post) {
-      return c.html(goneOrMissingPage(ctx.hostname, "Not found", "There is nothing here."), 404);
-    }
-    if (post.visibility === "unlisted") c.header("X-Robots-Tag", "noindex");
-    return c.html(photoPage(ctx.hostname, { post, photo }));
+    return renderPhotoPage(c, getPostByPhoto(ctx.db, id), id);
+  });
+
+  // A Post's ActivityPub identity. Fedify answers ActivityPub requests; browsers get the photo page.
+  app.get("/posts/:id", (c) => {
+    const post = getPostById(ctx.db, c.req.param("id"));
+    return renderPhotoPage(c, post, post?.photoId ?? "");
+  });
+
+  app.get("/users/:name", (c) => {
+    const owner = getOwner(ctx.db);
+    if (!owner || owner.fediverseName !== c.req.param("name")) return notFound(c);
+    const profile = getProfile(ctx.db);
+    const media = (name: string | null) => (name ? `/media/${name}` : null);
+    return c.html(
+      profilePage(
+        chrome(),
+        {
+          displayName: profile.displayName || owner.fediverseName,
+          handle: `@${owner.fediverseName}@${ctx.hostname}`,
+          bioHtml: bioToHtml(profile.bio),
+          avatarUrl: media(profile.avatar),
+          headerUrl: media(profile.header),
+          links: profile.links.map((l) => ({ label: l.label, url: l.url, verified: l.verifiedAt !== null })),
+        },
+        `${ctx.origin}/users/${owner.fediverseName}`,
+      ),
+    );
   });
 
   const MEDIA_NAME = /^[0-9a-f]{32}\.(jpg|webp)$/;

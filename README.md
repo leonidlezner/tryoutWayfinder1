@@ -9,7 +9,7 @@ npm install
 SITE_HOSTNAME=photos.localhost npm run dev   # http://localhost:3000
 ```
 
-Configuration (environment): `SITE_HOSTNAME` (required), `DATA_DIR` (default `./data`), `PORT` (default 3000), `HOST` (default `0.0.0.0`), `COOKIE_SECURE` (default `true`; set `false` only to sign in over plain HTTP locally), `TRUST_PROXY` (default `false`; `true` behind Caddy so client IPs come from `X-Forwarded-For`). All state lives in `DATA_DIR/app.sqlite`.
+Configuration (environment): `SITE_HOSTNAME` (required), `DATA_DIR` (default `./data`), `PORT` (default 3000), `HOST` (default `0.0.0.0`), `COOKIE_SECURE` (default `true`; set `false` only to sign in over plain HTTP locally), `TRUST_PROXY` (default `false`; `true` behind Caddy so client IPs come from `X-Forwarded-For`), `PUBLIC_ORIGIN` (default `https://$SITE_HOSTNAME`; the origin every ActivityPub URL is built from). All state lives in `DATA_DIR/app.sqlite`.
 
 ## Create the owner
 
@@ -40,6 +40,12 @@ Uploading a file identical to an existing photo is skipped with a warning; tick 
 ## Posting
 
 In the admin Library, use **Post…** on a Ready photo to write a caption, alt text (required unless the photo is marked decorative) and choose Public or Unlisted. Public posts appear on the Stream at `/` (48 per page); every post has a page at `/photos/<id>`. Unlisted posts are reachable only by that link and are marked `noindex`.
+
+## Fediverse identity
+
+The site is one ActivityPub `Person`, `@<fediverse name>@<SITE_HOSTNAME>`, built on [Fedify](https://fedify.dev). WebFinger is at `/.well-known/webfinger`, the actor at `/users/<name>` (ActivityPub for servers, a profile page for browsers), minimal NodeInfo (no usage statistics) at `/nodeinfo/2.1`, and every Post is an ActivityPub `Note` at `/posts/<id>`. Edit the display name, bio, pictures, up to four links (checked for a `rel="me"` link back) and the discoverable/indexable flags under **Profile** in the admin.
+
+The signing keys are created on first use and stored in the database. They are your identity: back them up with everything else, and do not lose them.
 
 ## Tests and checks
 

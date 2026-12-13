@@ -11,6 +11,7 @@ import {
   deletePhotoPage,
   libraryPage,
   loginPage,
+  profilePage,
   sessionsPage,
   type Tab,
 } from "./admin-views.js";
@@ -18,6 +19,18 @@ import { getOwner } from "./owner.js";
 import { getPhoto, listPhotos, setTakenAt, type Photo } from "./photos.js";
 import { deletePost, getPostByPhoto, normalizePostInput, savePost, validatePostInput, type Post } from "./posts.js";
 import { hashPassword, verifyPassword } from "./password.js";
+import {
+  getProfile,
+  ProfileImageError,
+  recordVerification,
+  releaseDerivative,
+  saveProfile,
+  storeProfileImage,
+  validateProfileInput,
+  MAX_LINKS,
+  type Profile,
+} from "./profile.js";
+import { verifyRelMe } from "./verify-links.js";
 import { adminHeaders, isSameOrigin } from "./security.js";
 import {
   createSession,
@@ -260,6 +273,108 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     if (form.confirm !== "delete") return c.text("Deleting a photo needs confirmation.", 400);
     if (!(await ctx.photos.delete(c.req.param("id")))) return c.text("No such photo.", 404);
     return c.redirect("/admin", 302);
+  });
+
+  // ---- Profile ---------------------------------------------------------------------------------
+  const ownerHandle = () => {
+    const owner = getOwner(db)!;
+    return { handle: `@${owner.fediverseName}@${ctx.hostname}`, actorUrl: `${ctx.origin}/users/${owner.fediverseName}` };
+  };
+  const formValues = (p: Profile) => ({
+    displayName: p.displayName,
+    bio: p.bio,
+    links: p.links.map((l) => ({ label: l.label, url: l.url })),
+    discoverable: p.discoverable,
+    indexable: p.indexable,
+  });
+
+  const verifyLink = (position: number) => {
+    const link = getProfile(db).links.find((l) => l.position === position);
+    if (!link) return;
+    const { actorUrl } = ownerHandle();
+    ctx.queue.push(async () => {
+      const ok = await verifyRelMe(link.url, actorUrl, { allowPrivate: ctx.allowPrivateNetworks });
+      recordVerification(db, position, link.url, ok, now());
+    });
+  };
+
+  admin.use("/admin/profile", bodyLimit({ maxSize: 25 * 1024 * 1024, onError: (c) => c.text("The upload is too large.", 413) }));
+
+  admin.get("/admin/profile", (c) => {
+    const profile = getProfile(db);
+    if (wantsJson(c)) {
+      return c.json({
+        profile: { displayName: profile.displayName, bio: profile.bio, discoverable: profile.discoverable, indexable: profile.indexable },
+        links: profile.links.map((l) => ({
+          label: l.label,
+          url: l.url,
+          verified: l.verifiedAt !== null,
+          checked: l.checkedAt !== null,
+        })),
+      });
+    }
+    const session = c.get("session");
+    return c.html(
+      adminLayout("Profile", "profile", session, profilePage(profile, ownerHandle().handle, session, formValues(profile))),
+    );
+  });
+
+  admin.post("/admin/profile", async (c) => {
+    const form = await c.req.parseBody({ all: true });
+    const text = (v: unknown) => (typeof v === "string" ? v : "");
+    const links: { label: string; url: string }[] = [];
+    for (let i = 1; i <= MAX_LINKS; i++) {
+      const label = text(form[`link${i}_label`]).trim();
+      const url = text(form[`link${i}_url`]).trim();
+      if (label || url) links.push({ label, url });
+    }
+    const input = {
+      displayName: text(form.display_name).trim(),
+      bio: text(form.bio).replace(/\r\n?/g, "\n").trim(),
+      links,
+      discoverable: form.discoverable !== undefined,
+      indexable: form.indexable !== undefined,
+    };
+    const errors = validateProfileInput(input);
+    const current = getProfile(db);
+
+    const uploaded: Partial<Record<"avatar" | "header", string | null>> = {};
+    const newFiles: string[] = [];
+    for (const kind of ["avatar", "header"] as const) {
+      const file = Array.isArray(form[kind]) ? form[kind][0] : form[kind];
+      if (typeof file !== "string" && file && file.size > 0) {
+        try {
+          const name = await storeProfileImage(ctx.store, kind, Buffer.from(await file.arrayBuffer()));
+          uploaded[kind] = name;
+          newFiles.push(name);
+        } catch (err) {
+          if (!(err instanceof ProfileImageError)) throw err;
+          errors.push(`${kind === "avatar" ? "Profile picture" : "Header image"}: ${err.message}`);
+        }
+      } else if (form[`remove_${kind}`] !== undefined) {
+        uploaded[kind] = null;
+      }
+    }
+
+    if (errors.length) {
+      for (const name of newFiles) await releaseDerivative(db, ctx.store, name);
+      const session = c.get("session");
+      return c.html(
+        adminLayout("Profile", "profile", session, profilePage(current, ownerHandle().handle, session, input, errors)),
+        400,
+      );
+    }
+
+    const { toVerify } = saveProfile(db, { ...input, ...uploaded }, now());
+    if (uploaded.avatar !== undefined) await releaseDerivative(db, ctx.store, current.avatar);
+    if (uploaded.header !== undefined) await releaseDerivative(db, ctx.store, current.header);
+    for (const position of toVerify) verifyLink(position);
+    return c.redirect("/admin/profile", 302);
+  });
+
+  admin.post("/admin/profile/verify", (c) => {
+    for (const link of getProfile(db).links) verifyLink(link.position);
+    return c.redirect("/admin/profile", 302);
   });
 
   admin.post("/admin/photos/:id/retry", (c) => {

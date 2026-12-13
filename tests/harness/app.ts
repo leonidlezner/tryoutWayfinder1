@@ -1,3 +1,4 @@
+import { createSign, generateKeyPairSync } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,19 +21,26 @@ export interface CliResult {
 }
 
 export interface TestSite {
-  baseUrl: string;
+  readonly baseUrl: string;
   hostname: string;
   dataDir: string;
   remote: FakeRemote;
   smtp: FakeSmtp;
   clock: Clock;
   fetch(path: string, init?: RequestInit): Promise<Response>;
+  /** Stops the app and starts it again on the same data directory (as after a deploy or crash). */
+  restart(): Promise<void>;
   cli(args: string[], env?: Record<string, string>): CliResult;
   stop(): Promise<void>;
 }
 
 export async function startTestSite(
-  overrides: { hostname?: string; pageSize?: number; maxRequestBytes?: number } = {},
+  overrides: {
+    hostname?: string;
+    pageSize?: number;
+    maxRequestBytes?: number;
+    allowPrivateNetworks?: boolean;
+  } = {},
 ): Promise<TestSite> {
   const dataDir = await mkdtemp(join(tmpdir(), "photo-site-test-"));
   const remote = await startFakeRemote();
@@ -45,19 +53,39 @@ export async function startTestSite(
       offset += ms;
     },
   };
-  const app: RunningApp = await startApp(
-    { hostname, dataDir, port: 0, host: "127.0.0.1", cookieSecure: true, trustProxy: false },
-    { now: clock.now, pageSize: overrides.pageSize, maxRequestBytes: overrides.maxRequestBytes },
-  );
-  const baseUrl = `http://127.0.0.1:${app.port}`;
+  const launch = () =>
+    startApp(
+      {
+        hostname,
+        dataDir,
+        port: 0,
+        host: "127.0.0.1",
+        cookieSecure: true,
+        trustProxy: false,
+        publicOrigin: `https://${hostname}`,
+      },
+      {
+        now: clock.now,
+        pageSize: overrides.pageSize,
+        maxRequestBytes: overrides.maxRequestBytes,
+        allowPrivateNetworks: overrides.allowPrivateNetworks ?? true,
+      },
+    );
+  let app: RunningApp = await launch();
   return {
-    baseUrl,
+    get baseUrl() {
+      return `http://127.0.0.1:${app.port}`;
+    },
     hostname,
     dataDir,
     remote,
     smtp,
     clock,
-    fetch: (path, init) => fetch(baseUrl + path, { redirect: "manual", ...init }),
+    fetch: (path, init) => fetch(`http://127.0.0.1:${app.port}` + path, { redirect: "manual", ...init }),
+    async restart() {
+      await app.stop();
+      app = await launch();
+    },
     cli(args, env = {}) {
       const r = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
         env: { ...process.env, DATA_DIR: dataDir, SITE_HOSTNAME: hostname, ...env },
@@ -166,6 +194,26 @@ export class Browser {
     return res;
   }
 
+  /** A multipart form post with CSRF token, like the admin profile form. */
+  async postMultipart(
+    path: string,
+    fields: Record<string, string>,
+    files: { field: string; name: string; data: Buffer }[] = [],
+    tokenPage = path,
+  ): Promise<Response> {
+    const form = new FormData();
+    form.set("_csrf", await this.csrfToken(tokenPage));
+    for (const [k, v] of Object.entries(fields)) form.set(k, v);
+    for (const f of files) form.append(f.field, new Blob([new Uint8Array(f.data)]), f.name);
+    const res = await this.site.fetch(path, {
+      method: "POST",
+      headers: { cookie: this.cookieHeader, origin: this.site.baseUrl },
+      body: form,
+    });
+    this.absorb(res);
+    return res;
+  }
+
   async getJson<T = unknown>(path: string): Promise<T> {
     const res = await this.site.fetch(path, {
       headers: { cookie: this.cookieHeader, accept: "application/json" },
@@ -192,4 +240,21 @@ export class Browser {
   ): Promise<Response> {
     return this.post(path, { ...form, _csrf: await this.csrfToken(tokenPage) });
   }
+}
+
+/** What a remote fediverse server does when it fetches an actor: a signed GET (draft-cavage HTTP Signatures). */
+export function signedGet(url: string, keyId = "https://remote.test/users/bob#main-key"): RequestInit {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const u = new URL(url);
+  const date = new Date().toUTCString();
+  const signingString = `(request-target): get ${u.pathname}${u.search}\nhost: ${u.host}\ndate: ${date}`;
+  const signature = createSign("sha256").update(signingString).sign(privateKey, "base64");
+  return {
+    headers: {
+      accept: 'application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams"',
+      date,
+      host: u.host,
+      signature: `keyId="${keyId}",algorithm="rsa-sha256",headers="(request-target) host date",signature="${signature}"`,
+    },
+  };
 }
