@@ -1,7 +1,15 @@
 import { createInterface } from "node:readline/promises";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
-import { createOwner, OwnerError } from "./owner.js";
+import {
+  createOwner,
+  getOwner,
+  OwnerError,
+  validateEmail,
+  validateFediverseName,
+  validateOwnerPassword,
+  validateUsername,
+} from "./owner.js";
 
 function parseFlags(argv: string[]): Record<string, string> {
   const flags: Record<string, string> = {};
@@ -46,20 +54,7 @@ function readHidden(prompt: string): Promise<string> {
   });
 }
 
-type Prompter = (label: string, def?: string) => Promise<string>;
-
-async function value(
-  flags: Record<string, string>,
-  name: string,
-  label: string,
-  prompt: Prompter | null,
-  def?: string,
-): Promise<string> {
-  const given = flags[name];
-  if (given !== undefined) return given;
-  if (!prompt) throw new OwnerError(`Missing --${name}=... (not running interactively).`);
-  return prompt(label, def);
-}
+type Validator = (value: string) => string | null;
 
 async function createOwnerCommand(argv: string[]): Promise<void> {
   const config = loadConfig();
@@ -67,34 +62,63 @@ async function createOwnerCommand(argv: string[]): Promise<void> {
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const db = openDatabase(config.dataDir);
   try {
+    if (getOwner(db)) throw new OwnerError("An owner already exists; refusing to create another.");
+
     const rl = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : null;
-    const prompt: Prompter | null = rl
-      ? async (label, def) => {
-          const answer = (await rl.question(`${label}${def ? ` [${def}]` : ""}: `)).trim();
-          return answer || def || "";
-        }
-      : null;
+
+    /** Use the flag if given; otherwise ask, repeating until the answer is valid. */
+    const field = async (name: string, label: string, validate: Validator, def?: string): Promise<string> => {
+      const given = flags[name];
+      if (given !== undefined) {
+        const problem = validate(given);
+        if (problem) throw new OwnerError(`--${name}: ${problem}`);
+        return given;
+      }
+      if (!rl) throw new OwnerError(`Missing --${name}=... (not running interactively).`);
+      for (;;) {
+        const answer = (await rl.question(`${label}${def ? ` [${def}]` : ""}: `)).trim() || def || "";
+        const problem = validate(answer);
+        if (!problem) return answer;
+        console.error(problem);
+      }
+    };
+
     let username: string, fediverseName: string, email: string;
     try {
-      username = await value(flags, "username", "Login username", prompt);
-      fediverseName = await value(
-        flags,
+      username = await field("username", "Login username", validateUsername);
+      fediverseName = await field(
         "fediverse-name",
         `Fediverse name (the part before @${config.hostname})`,
-        prompt,
+        validateFediverseName,
         username.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 30),
       );
-      email = await value(flags, "email", "Email address", prompt);
+      email = await field("email", "Email address", validateEmail);
     } finally {
       rl?.close();
     }
 
+    const related = { username, fediverseName, email };
     let password = process.env.OWNER_PASSWORD;
-    if (!password) {
+    if (password) {
+      const problem = validateOwnerPassword(password, related);
+      if (problem) throw new OwnerError(problem);
+    } else {
       if (!interactive) throw new OwnerError("Set OWNER_PASSWORD when not running interactively.");
-      password = await readHidden("Password: ");
-      const again = await readHidden("Password (again): ");
-      if (password !== again) throw new OwnerError("Passwords do not match.");
+      for (;;) {
+        const first = await readHidden("Password: ");
+        const problem = validateOwnerPassword(first, related);
+        if (problem) {
+          console.error(problem);
+          continue;
+        }
+        const again = await readHidden("Password (again): ");
+        if (first !== again) {
+          console.error("Passwords do not match. Try again.");
+          continue;
+        }
+        password = first;
+        break;
+      }
     }
     await createOwner(db, { username, fediverseName, email, password }, Date.now());
     console.log(`Owner "${username}" created. Fediverse handle: @${fediverseName}@${config.hostname}`);

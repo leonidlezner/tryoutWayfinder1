@@ -33,19 +33,32 @@ export function getOwner(db: DatabaseSync): Owner | null {
     : null;
 }
 
+export const validateUsername = (v: string): string | null =>
+  /^[A-Za-z0-9._-]{1,64}$/.test(v)
+    ? null
+    : "Username must be 1-64 characters: letters, digits, dot, dash or underscore.";
+
+export const validateFediverseName = (v: string): string | null =>
+  /^[a-z0-9_]{1,30}$/.test(v)
+    ? null
+    : "Fediverse name must be 1-30 characters: lowercase letters, digits or underscore.";
+
+export const validateEmail = (v: string): string | null =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? null : "Email address looks invalid.";
+
+export const validateOwnerPassword = (
+  password: string,
+  input: Pick<NewOwner, "username" | "fediverseName" | "email">,
+): string | null =>
+  passwordProblem(password, [input.username, input.fediverseName, input.email.split("@")[0] ?? ""]);
+
 export function validateNewOwner(input: NewOwner): string | null {
-  if (!/^[A-Za-z0-9._-]{1,64}$/.test(input.username)) {
-    return "Username must be 1-64 characters: letters, digits, dot, dash or underscore.";
-  }
-  if (!/^[a-z0-9_]{1,30}$/.test(input.fediverseName)) {
-    return "Fediverse name must be 1-30 characters: lowercase letters, digits or underscore.";
-  }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) return "Email address looks invalid.";
-  return passwordProblem(input.password, [
-    input.username,
-    input.fediverseName,
-    input.email.split("@")[0] ?? "",
-  ]);
+  return (
+    validateUsername(input.username) ??
+    validateFediverseName(input.fediverseName) ??
+    validateEmail(input.email) ??
+    validateOwnerPassword(input.password, input)
+  );
 }
 
 export async function createOwner(db: DatabaseSync, input: NewOwner, now: number): Promise<void> {
