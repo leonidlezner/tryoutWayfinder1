@@ -35,6 +35,10 @@ Caddy terminates HTTPS for `SITE_HOSTNAME`; app data lives in the `photo-data` v
 
 Upload JPEG, PNG or WebP files from the admin Library (`/admin`). Each file is processed in the background into thumbnail and display versions (JPEG and WebP, EXIF stripped, sRGB). Originals are kept untouched under `DATA_DIR/originals` and are never served; derivatives are served from `/media/<hash>.<ext>` with immutable caching.
 
+## Posting
+
+In the admin Library, use **Post…** on a Ready photo to write a caption, alt text (required unless the photo is marked decorative) and choose Public or Unlisted. Public posts appear on the Stream at `/` (48 per page); every post has a page at `/photos/<id>`. Unlisted posts are reachable only by that link and are marked `noindex`.
+
 ## Tests and checks
 
 ```sh

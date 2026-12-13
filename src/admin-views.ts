@@ -1,5 +1,6 @@
 import { escapeHtml as h } from "./html.js";
 import type { Photo, UploadResult } from "./photos.js";
+import { MAX_ALT_TEXT, MAX_CAPTION, type Post, type PostInput } from "./posts.js";
 import type { Session } from "./sessions.js";
 
 export type Tab = "library" | "albums" | "inbox";
@@ -76,6 +77,13 @@ button{font:inherit;cursor:pointer;padding:6px 12px;border:1px solid #999;backgr
 form button[type=submit]:only-child{margin-top:4px}
 table{border-collapse:collapse;width:100%;margin-bottom:16px}td,th{padding:6px 8px;border-bottom:1px solid #eee;text-align:left}
 .error{color:#a00;background:#fdecec;padding:8px;border-radius:4px}
+ul.error{padding:8px 8px 8px 28px}
+textarea{display:block;width:100%;padding:7px;border:1px solid #bbb;border-radius:4px;font:inherit}
+label.inline{display:flex;gap:6px;align-items:center}label.inline input{width:auto;display:inline}
+fieldset{border:1px solid #ddd;border-radius:4px;margin:12px 0}
+.preview{display:block;max-width:100%;max-height:320px;width:auto;height:auto;margin:8px 0}
+.composer{max-width:640px}button.primary,.danger-button{background:#222;color:#fff;border-color:#222}
+.danger-button{background:#a00;border-color:#a00}form.danger{margin-top:20px}td.actions a{margin-right:8px}
 .muted{color:#777}
 .state{padding:1px 8px;border-radius:9px;background:#eee;font-size:13px}
 .state.ready{background:#d9f2dc}.state.processing{background:#fff0c2}.state.failed{background:#fbd3d3}
@@ -87,7 +95,12 @@ const STATE_LABEL = { processing: "Processing", ready: "Ready", failed: "Failed"
 
 const takenInput = (ms: number) => new Date(ms).toISOString().slice(0, 16);
 
-export function libraryPage(photos: Photo[], session: Session, results?: UploadResult[]): string {
+export function libraryPage(
+  photos: Photo[],
+  session: Session,
+  results?: UploadResult[],
+  posts: Map<string, Post> = new Map(),
+): string {
   const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
   const summary = results
     ? `<section aria-label="Upload results"><h2>Upload results</h2><ul>${results
@@ -105,7 +118,13 @@ export function libraryPage(photos: Photo[], session: Session, results?: UploadR
 <td class="thumb">${p.derivatives ? `<img src="${h(p.derivatives.thumb.jpeg)}" alt="" width="48" loading="lazy">` : ""}</td>
 <td>${h(p.filename)}${p.error ? `<div class="error">${h(p.error)}</div>` : ""}</td>
 <td><span class="state ${p.state}">${STATE_LABEL[p.state]}</span></td>
+<td>${posts.has(p.id) ? `<span class="state ready">${posts.get(p.id)!.visibility === "public" ? "Public" : "Unlisted"}</span>` : "&mdash;"}</td>
 <td><form method="post" action="/admin/photos/${h(p.id)}/taken-at">${csrf}<input type="datetime-local" name="taken_at" value="${takenInput(p.takenAt)}" aria-label="Date taken (UTC)"> <button type="submit">Save</button></form></td>
+<td class="actions">${
+        p.state === "ready"
+          ? `<a href="/admin/photos/${h(p.id)}/post">${posts.has(p.id) ? "Edit post" : "Post…"}</a> `
+          : ""
+      }<a href="/admin/photos/${h(p.id)}/delete">Delete…</a></td>
 </tr>`,
     )
     .join("");
@@ -114,5 +133,55 @@ export function libraryPage(photos: Photo[], session: Session, results?: UploadR
 <label>Upload photos <input type="file" name="files" accept="image/jpeg,image/png,image/webp" multiple required></label>
 <button type="submit">Upload</button></form>
 ${summary}
-${photos.length ? `<table><thead><tr><th></th><th>Photo</th><th>State</th><th>Date taken (UTC)</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No photos yet.</p>'}`;
+${photos.length ? `<table><thead><tr><th></th><th>Photo</th><th>State</th><th>Post</th><th>Date taken (UTC)</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No photos yet.</p>'}`;
+}
+
+export interface ComposerValues {
+  caption: string;
+  altText: string;
+  decorative: boolean;
+  visibility: string;
+}
+
+export function composerPage(
+  photo: Photo,
+  post: Post | null,
+  session: Session,
+  values: ComposerValues,
+  errors: string[] = [],
+): string {
+  const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
+  const preview = photo.derivatives
+    ? `<img class="preview" src="${h(photo.derivatives.display.jpeg)}" alt="" width="${photo.derivatives.display.width}" height="${photo.derivatives.display.height}">`
+    : "";
+  const vis = (value: string, label: string) =>
+    `<label class="inline"><input type="radio" name="visibility" value="${value}"${values.visibility === value ? " checked" : ""}> ${label}</label>`;
+  return `<h1>${post ? "Edit post" : "Post photo"}</h1>
+<p class="muted">${h(photo.filename)}</p>
+${errors.length ? `<ul class="error" role="alert">${errors.map((e) => `<li>${h(e)}</li>`).join("")}</ul>` : ""}
+${preview}
+<form method="post" action="/admin/photos/${h(photo.id)}/post" class="composer">${csrf}
+<label>Caption <span class="muted">(hashtags like #sunset become tags; up to ${MAX_CAPTION} characters)</span>
+<textarea name="caption" rows="4" maxlength="${MAX_CAPTION}">${h(values.caption)}</textarea></label>
+<label>Alt text <span class="muted">(describe the photo for people who cannot see it; up to ${MAX_ALT_TEXT} characters)</span>
+<textarea name="alt_text" rows="2" maxlength="${MAX_ALT_TEXT}">${h(values.altText)}</textarea></label>
+<label class="inline"><input type="checkbox" name="decorative"${values.decorative ? " checked" : ""}> This photo is decorative and needs no alt text</label>
+<fieldset><legend>Visibility</legend>${vis("public", "Public: appears in the Stream")}${vis("unlisted", "Unlisted: reachable only by its link")}</fieldset>
+<button type="submit" class="primary">${post ? "Save changes" : "Publish post"}</button>
+<a href="/admin">Cancel</a>
+</form>
+${post ? `<form method="post" action="/admin/photos/${h(photo.id)}/post/delete" class="danger">${csrf}<button type="submit">Delete post (keeps the photo)</button></form>
+<p><a href="/photos/${h(photo.id)}">View public page</a></p>` : ""}`;
+}
+
+export function deletePhotoPage(photo: Photo, post: Post | null, session: Session): string {
+  const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
+  return `<h1>Delete photo?</h1>
+<p><strong>${h(photo.filename)}</strong> will be permanently deleted, including its original file and all generated versions. This cannot be undone.</p>
+<ul>
+${post ? `<li>Its ${post.visibility === "public" ? "public" : "unlisted"} post will be removed.</li>` : "<li>It has no post.</li>"}
+<li>It will be removed from any albums.</li>
+</ul>
+<form method="post" action="/admin/photos/${h(photo.id)}/delete">${csrf}<input type="hidden" name="confirm" value="delete">
+<button type="submit" class="danger-button">Delete permanently</button> <a href="/admin">Cancel</a></form>`;
 }

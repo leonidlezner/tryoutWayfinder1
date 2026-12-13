@@ -38,3 +38,19 @@ export function isSameOrigin(c: Context): boolean {
     return false;
   }
 }
+
+export const PUBLIC_CSP = [
+  "default-src 'none'",
+  "img-src 'self'",
+  "style-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+/** Public pages need no scripts, inline styles or third parties. */
+export const publicHeaders: MiddlewareHandler = async (c, next) => {
+  await next();
+  c.header("Content-Security-Policy", PUBLIC_CSP);
+  c.header("X-Frame-Options", "DENY");
+};

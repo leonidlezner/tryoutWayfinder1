@@ -60,6 +60,34 @@ const migrations: { version: number; sql: string }[] = [
     ) STRICT;
     CREATE INDEX photos_content_hash ON photos (content_hash);`,
   },
+  {
+    version: 4,
+    sql: `CREATE TABLE posts (
+      id TEXT PRIMARY KEY,
+      photo_id TEXT NOT NULL UNIQUE REFERENCES photos (id) ON DELETE CASCADE,
+      caption TEXT NOT NULL,
+      alt_text TEXT NOT NULL,
+      decorative INTEGER NOT NULL CHECK (decorative IN (0, 1)),
+      visibility TEXT NOT NULL CHECK (visibility IN ('public', 'unlisted')),
+      posted_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX posts_stream ON posts (visibility, posted_at);
+    CREATE TABLE post_tags (
+      post_id TEXT NOT NULL REFERENCES posts (id) ON DELETE CASCADE,
+      position INTEGER NOT NULL,
+      tag TEXT NOT NULL,
+      display TEXT NOT NULL,
+      PRIMARY KEY (post_id, tag)
+    ) STRICT;
+    CREATE INDEX post_tags_tag ON post_tags (tag);
+    CREATE TABLE tombstones (
+      kind TEXT NOT NULL,
+      id TEXT NOT NULL,
+      deleted_at INTEGER NOT NULL,
+      PRIMARY KEY (kind, id)
+    ) STRICT;`,
+  },
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

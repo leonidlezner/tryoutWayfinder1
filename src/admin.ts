@@ -3,9 +3,19 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppContext } from "./app.js";
-import { ADMIN_CSS, adminLayout, libraryPage, loginPage, sessionsPage, type Tab } from "./admin-views.js";
+import {
+  ADMIN_CSS,
+  adminLayout,
+  composerPage,
+  deletePhotoPage,
+  libraryPage,
+  loginPage,
+  sessionsPage,
+  type Tab,
+} from "./admin-views.js";
 import { getOwner } from "./owner.js";
-import { listPhotos, setTakenAt, type Photo } from "./photos.js";
+import { getPhoto, listPhotos, setTakenAt, type Photo } from "./photos.js";
+import { deletePost, getPostByPhoto, normalizePostInput, savePost, validatePostInput, type Post } from "./posts.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import { adminHeaders, isSameOrigin } from "./security.js";
 import {
@@ -126,6 +136,30 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     c.html(adminLayout(title, tab, c.get("session"), body));
 
   const wantsJson = (c: Context) => (c.req.header("accept") ?? "").includes("application/json");
+  const postJson = (post: Post | null) =>
+    post
+      ? {
+          id: post.id,
+          caption: post.caption,
+          altText: post.altText,
+          decorative: post.decorative,
+          visibility: post.visibility,
+          postedAt: new Date(post.postedAt).toISOString(),
+          tags: post.tags.map((t) => t.tag),
+        }
+      : null;
+  const postsByPhoto = () => {
+    const map = new Map<string, Post>();
+    for (const p of listPhotos(db)) {
+      const post = getPostByPhoto(db, p.id);
+      if (post) map.set(p.id, post);
+    }
+    return map;
+  };
+  const libraryHtml = (c: Context<Env>, results?: Parameters<typeof libraryPage>[2]) => {
+    const session = c.get("session");
+    return adminLayout("Library", "library", session, libraryPage(listPhotos(db), session, results, postsByPhoto()));
+  };
   const photoJson = (p: Photo) => ({
     id: p.id,
     filename: p.filename,
@@ -136,12 +170,10 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     height: p.height,
     metadata: p.metadata,
     derivatives: p.derivatives,
+    post: postJson(getPostByPhoto(db, p.id)),
   });
 
-  admin.get("/admin", (c) => {
-    const session = c.get("session");
-    return c.html(adminLayout("Library", "library", session, libraryPage(listPhotos(db), session)));
-  });
+  admin.get("/admin", (c) => c.html(libraryHtml(c)));
 
   admin.get("/admin/photos", (c) =>
     wantsJson(c) ? c.json({ photos: listPhotos(db).map(photoJson) }) : c.redirect("/admin", 302),
@@ -157,8 +189,66 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     }
     const results = await ctx.photos.upload(files);
     if (wantsJson(c)) return c.json({ results });
+    return c.html(libraryHtml(c, results));
+  });
+
+  const composerValues = (post: Post | null) => ({
+    caption: post?.caption ?? "",
+    altText: post?.altText ?? "",
+    decorative: post?.decorative ?? false,
+    visibility: post?.visibility ?? "public",
+  });
+
+  admin.get("/admin/photos/:id/post", (c) => {
+    const photo = getPhoto(db, c.req.param("id"));
+    if (!photo) return c.text("No such photo.", 404);
+    if (photo.state !== "ready") return c.text("Only Ready photos can be posted.", 409);
+    const post = getPostByPhoto(db, photo.id);
+    return c.html(adminLayout("Post photo", "library", c.get("session"), composerPage(photo, post, c.get("session"), composerValues(post))));
+  });
+
+  admin.post("/admin/photos/:id/post", async (c) => {
+    const photo = getPhoto(db, c.req.param("id"));
+    if (!photo) return c.text("No such photo.", 404);
+    if (photo.state !== "ready") return c.text("Only Ready photos can be posted.", 409);
+    const form = await c.req.parseBody({ all: true });
+    const text = (v: unknown) => (typeof v === "string" ? v : "");
+    const input = normalizePostInput({
+      caption: text(form.caption),
+      altText: text(form.alt_text),
+      decorative: form.decorative !== undefined,
+      visibility: text(form.visibility),
+    });
+    const errors = validatePostInput(input);
+    const existing = getPostByPhoto(db, photo.id);
+    if (errors.length) {
+      const session = c.get("session");
+      return c.html(
+        adminLayout("Post photo", "library", session, composerPage(photo, existing, session, { ...input }, errors)),
+        400,
+      );
+    }
+    savePost(db, photo.id, input, now());
+    return c.redirect("/admin", 302);
+  });
+
+  admin.post("/admin/photos/:id/post/delete", (c) => {
+    if (!deletePost(db, c.req.param("id"))) return c.text("No such post.", 404);
+    return c.redirect("/admin", 302);
+  });
+
+  admin.get("/admin/photos/:id/delete", (c) => {
+    const photo = getPhoto(db, c.req.param("id"));
+    if (!photo) return c.text("No such photo.", 404);
     const session = c.get("session");
-    return c.html(adminLayout("Library", "library", session, libraryPage(listPhotos(db), session, results)));
+    return c.html(adminLayout("Delete photo", "library", session, deletePhotoPage(photo, getPostByPhoto(db, photo.id), session)));
+  });
+
+  admin.post("/admin/photos/:id/delete", async (c) => {
+    const form = await c.req.parseBody({ all: true });
+    if (form.confirm !== "delete") return c.text("Deleting a photo needs confirmation.", 400);
+    if (!(await ctx.photos.delete(c.req.param("id")))) return c.text("No such photo.", 404);
+    return c.redirect("/admin", 302);
   });
 
   admin.post("/admin/photos/:id/taken-at", async (c) => {

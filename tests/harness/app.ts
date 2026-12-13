@@ -32,7 +32,7 @@ export interface TestSite {
 }
 
 export async function startTestSite(
-  overrides: { hostname?: string } = {},
+  overrides: { hostname?: string; pageSize?: number } = {},
 ): Promise<TestSite> {
   const dataDir = await mkdtemp(join(tmpdir(), "photo-site-test-"));
   const remote = await startFakeRemote();
@@ -47,7 +47,7 @@ export async function startTestSite(
   };
   const app: RunningApp = await startApp(
     { hostname, dataDir, port: 0, host: "127.0.0.1", cookieSecure: true, trustProxy: false },
-    { now: clock.now },
+    { now: clock.now, pageSize: overrides.pageSize },
   );
   const baseUrl = `http://127.0.0.1:${app.port}`;
   return {
