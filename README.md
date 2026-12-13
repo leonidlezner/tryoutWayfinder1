@@ -188,3 +188,7 @@ The data directory has the same layout on both paths, so a site can move between
 ## Library filters
 
 The admin Library has a filter bar: free text (matches file name, caption and alt text, ignoring case), album, tag, state (Ready, Processing, Failed) and posted or not posted. Filters combine, show "Showing N of M photos", and live in the address (`/admin?album=…&posted=unposted`), so they can be bookmarked; they also apply to the JSON listing at `/admin/photos`. It is plain SQL `LIKE` with the typed text escaped; there is no search engine or full-text index.
+
+## Caching of static files
+
+The public and admin stylesheets are linked as `/static/site.css?v=<hash>` and `/admin/static/admin.css?v=<hash>`, where the hash comes from the file's content. A version in the address can be cached for a year, and any change to the styles changes the address, so browsers pick up updates immediately without a hard reload. Pictures under `/media/` are already named after their content. Any new static file should be added with `versionedAsset()` in `src/assets.ts`. Pages themselves are never cached in the admin.

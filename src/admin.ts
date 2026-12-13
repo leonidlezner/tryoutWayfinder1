@@ -6,6 +6,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppContext } from "./app.js";
 import {
   ADMIN_CSS,
+  ADMIN_CSS_ASSET,
   adminLayout,
   composerPage,
   deletePhotoPage,
@@ -113,7 +114,9 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     }),
   );
 
-  admin.get("/admin/static/admin.css", (c) => c.body(ADMIN_CSS, 200, { "Content-Type": "text/css; charset=utf-8" }));
+  admin.get("/admin/static/admin.css", (c) =>
+    c.body(ADMIN_CSS, 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": ADMIN_CSS_ASSET.cacheControl(c.req.query("v")) }),
+  );
 
   /** Only addresses inside the admin are ever followed after signing in. */
   const safeNext = (value: unknown): string | undefined =>

@@ -298,3 +298,19 @@ describe("deleting an album", () => {
     expect((await page(`/photos/${ph.c}`)).status).toBe(200); // c is also in Favourites
   });
 });
+
+describe("the public stylesheet", () => {
+  it("is addressed by a hash of its content, so a changed style is never hidden by a cached copy", async () => {
+    const { createHash } = await import("node:crypto");
+    const html = (await page("/albums")).html;
+    const href = /<link rel="stylesheet" href="(\/static\/site\.css\?v=([0-9a-f]{10}))">/.exec(html);
+    expect(href).not.toBeNull();
+    const css = await site.fetch(href![1]!);
+    expect(css.status).toBe(200);
+    expect(css.headers.get("content-type")).toContain("text/css");
+    expect(css.headers.get("cache-control")).toContain("immutable");
+    expect(createHash("sha256").update(await css.text()).digest("hex").slice(0, 10)).toBe(href![2]);
+    // The plain address still works, but is not cached for long.
+    expect((await site.fetch("/static/site.css")).headers.get("cache-control")).not.toContain("immutable");
+  });
+});

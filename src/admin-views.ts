@@ -3,6 +3,7 @@ import type { Follower } from "./followers.js";
 import { NO_FILTERS, type LibraryFilters, type Photo, type UploadResult } from "./photos.js";
 import { MAX_ALT_TEXT, MAX_CAPTION, type Post, type PostInput } from "./posts.js";
 import { MAX_BIO, MAX_DISPLAY_NAME, MAX_LINKS, MAX_LINK_LABEL, type Profile } from "./profile.js";
+import { versionedAsset } from "./assets.js";
 import type { Session } from "./sessions.js";
 
 export type Tab = "library" | "albums" | "inbox";
@@ -17,7 +18,7 @@ const head = (title: string) => `<!doctype html><html lang="en"><head><meta char
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow,noarchive">
 <title>${h(title)}</title>
-<link rel="stylesheet" href="/admin/static/admin.css"></head>`;
+<link rel="stylesheet" href="${ADMIN_CSS_ASSET.url}"></head>`;
 
 export interface LoginOptions {
   /** Show the "Forgot password?" link: only when the site can send email. */
@@ -243,6 +244,8 @@ td.thumb{width:60px}.upload{margin-bottom:16px}.rejected{color:#a00}.duplicate{c
 td form.inline-form{display:inline}
 td form{display:flex;gap:6px;align-items:center}td input{width:auto}
 `;
+
+export const ADMIN_CSS_ASSET = versionedAsset("/admin/static/admin.css", ADMIN_CSS);
 
 const STATE_LABEL = { processing: "Processing", ready: "Ready", failed: "Failed" } as const;
 

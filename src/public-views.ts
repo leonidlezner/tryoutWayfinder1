@@ -1,3 +1,4 @@
+import { versionedAsset } from "./assets.js";
 import { escapeHtml as h } from "./html.js";
 import type { Reaction, ReplyNode } from "./interactions.js";
 import type { Photo } from "./photos.js";
@@ -66,7 +67,7 @@ const head = (title: string, opts: LayoutOptions = {}, chrome?: Chrome) => `<!do
   opts.activityPubUrl ? `\n<link rel="alternate" type="application/activity+json" href="${h(opts.activityPubUrl)}">` : ""
 }${opts.feedUrl ? `\n<link rel="alternate" type="application/atom+xml" href="${h(opts.feedUrl)}">` : ""}
 <title>${h(title)}</title>${opts.jsonLd ? `\n<script type="application/ld+json">${jsonForScript(opts.jsonLd)}</script>` : ""}
-<link rel="stylesheet" href="/static/site.css"></head>`;
+<link rel="stylesheet" href="${SITE_CSS_URL}"></head>`;
 
 export function siteLayout(chrome: Chrome, title: string, body: string, opts: LayoutOptions = {}): string {
   const handle = chrome.handle && chrome.profileHref
@@ -356,3 +357,5 @@ h2{font-size:16px;margin:0 0 8px}
 }
 
 export const SITE_CSS = buildSiteCss();
+export const SITE_CSS_ASSET = versionedAsset("/static/site.css", SITE_CSS);
+export const SITE_CSS_URL = SITE_CSS_ASSET.url;

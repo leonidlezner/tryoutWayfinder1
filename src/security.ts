@@ -24,7 +24,8 @@ export const adminHeaders: MiddlewareHandler = async (c, next) => {
   await next();
   c.header("Content-Security-Policy", ADMIN_CSP);
   c.header("X-Frame-Options", "DENY");
-  c.header("Cache-Control", "no-store");
+  // Pages are never cached; a route that sets its own policy (the versioned stylesheet) keeps it.
+  if (!c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
   c.header("X-Robots-Tag", "noindex, nofollow, noarchive");
 };
 

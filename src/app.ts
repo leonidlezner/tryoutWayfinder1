@@ -33,6 +33,7 @@ import {
   photoPage,
   profilePage,
   SITE_CSS,
+  SITE_CSS_ASSET,
   streamPage,
   tagPage,
   type Chrome,
@@ -142,7 +143,7 @@ export function createApp(ctx: AppContext): Hono {
   app.get("/static/site.css", (c) =>
     c.body(SITE_CSS, 200, {
       "Content-Type": "text/css; charset=utf-8",
-      "Cache-Control": "public, max-age=3600",
+      "Cache-Control": SITE_CSS_ASSET.cacheControl(c.req.query("v")),
     }),
   );
 
