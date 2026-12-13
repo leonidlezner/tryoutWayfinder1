@@ -207,6 +207,7 @@ fieldset{border:1px solid #ddd;border-radius:4px;margin:12px 0}
 .composer{max-width:640px}button.primary,.danger-button{background:#222;color:#fff;border-color:#222}
 .danger-button{background:#a00;border-color:#a00}form.danger{margin-top:20px}td.actions a{margin-right:8px}
 .muted{color:#777}
+.members{list-style:none;padding:0}.member{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.thumb{object-fit:cover;width:48px;height:48px;border-radius:3px}.picks{display:flex;flex-direction:column;gap:6px;margin:8px 0}.pick{display:flex;gap:8px;align-items:center}.pill{font-size:12px;background:#eee;border-radius:8px;padding:1px 6px}
 .banner{background:#fdecec;border-bottom:1px solid #f1b5b5;color:#7a1f1f;padding:10px 24px}
 .mod-reply{border:1px solid #e5e5e5;border-radius:6px;padding:10px 12px;margin:10px 0}
 .mod-reply header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -301,6 +302,7 @@ export function composerPage(
   session: Session,
   values: ComposerValues,
   errors: string[] = [],
+  suggestions: { tag: string; album: string }[] = [],
 ): string {
   const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
   const preview = photo.derivatives
@@ -318,6 +320,7 @@ ${preview}
 <label>Alt text <span class="muted">(describe the photo for people who cannot see it; up to ${MAX_ALT_TEXT} characters)</span>
 <textarea name="alt_text" rows="2" maxlength="${MAX_ALT_TEXT}">${h(values.altText)}</textarea></label>
 <label class="inline"><input type="checkbox" name="decorative"${values.decorative ? " checked" : ""}> This photo is decorative and needs no alt text</label>
+${suggestions.length ? `<p class="muted suggest">Suggested ${suggestions.length === 1 ? "hashtag" : "hashtags"}: ${suggestions.map((s) => `<strong>#${h(s.tag)}</strong> (album “${h(s.album)}”)`).join(", ")}. Type ${suggestions.length === 1 ? "it" : "them"} into the caption to use ${suggestions.length === 1 ? "it" : "them"}.</p>` : ""}
 <fieldset><legend>Visibility</legend>${vis("public", "Public: appears in the Stream")}${vis("unlisted", "Unlisted: reachable only by its link")}</fieldset>
 <button type="submit" class="primary">${post ? "Save changes" : "Publish post"}</button>
 <a href="/admin">Cancel</a>

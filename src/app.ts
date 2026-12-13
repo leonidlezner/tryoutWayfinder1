@@ -7,6 +7,7 @@ import type { SerialQueue } from "./jobs.js";
 import type { Mailer } from "./mailer.js";
 import type { Publisher } from "./publisher.js";
 import { getOwner } from "./owner.js";
+import { coverOf, getAlbumByOldSlug, getAlbumBySlug, isInAnyAlbum, listAlbums, members } from "./albums.js";
 import { getIdentity } from "./identity.js";
 import { findReply, reactionsFor, replyTree } from "./interactions.js";
 import { getPhoto, type PhotoService } from "./photos.js";
@@ -24,6 +25,8 @@ import {
 import { normalizeTag } from "./tags.js";
 import { bioToHtml, getProfile } from "./profile.js";
 import {
+  albumPage,
+  albumsPage,
   goneOrMissingPage,
   photoPage,
   profilePage,
@@ -32,6 +35,7 @@ import {
   tagFeed,
   tagPage,
   type Chrome,
+  type StreamItem,
 } from "./public-views.js";
 import { baseSecurityHeaders, publicHeaders } from "./security.js";
 import type { MediaStore } from "./storage.js";
@@ -130,6 +134,8 @@ export function createApp(ctx: AppContext): Hono {
   app.use("/posts/*", publicHeaders);
   app.use("/users/*", publicHeaders);
   app.use("/tags/*", publicHeaders);
+  app.use("/albums", publicHeaders);
+  app.use("/albums/*", publicHeaders);
 
   app.get("/static/site.css", (c) =>
     c.body(SITE_CSS, 200, {
@@ -183,18 +189,46 @@ export function createApp(ctx: AppContext): Hono {
     return c.html(tagPage(chrome(), tag, display, tagItems(tag, ctx.pageSize, (page - 1) * ctx.pageSize), page, pages));
   });
 
+  const albumItems = (albumId: string): StreamItem[] =>
+    members(ctx.db, albumId).flatMap((id) => {
+      const photo = getPhoto(ctx.db, id);
+      return photo?.derivatives ? [{ post: getPostByPhoto(ctx.db, id), photo }] : [];
+    });
+
+  app.get("/albums", (c) => {
+    const cards = listAlbums(ctx.db).flatMap((album) => {
+      const items = albumItems(album.id);
+      if (!items.length) return [];
+      const coverId = coverOf(ctx.db, album);
+      const cover = items.find((i) => i.photo.id === coverId)?.photo ?? items[0]!.photo;
+      return [{ slug: album.slug, title: album.title, count: items.length, cover }];
+    });
+    return c.html(albumsPage(chrome(), cards));
+  });
+
+  app.get("/albums/:slug", (c) => {
+    const slug = c.req.param("slug");
+    const album = getAlbumBySlug(ctx.db, slug);
+    if (album) return c.html(albumPage(chrome(), album, albumItems(album.id)));
+    const renamed = getAlbumByOldSlug(ctx.db, slug);
+    if (renamed) return c.redirect(`/albums/${renamed.slug}`, 301);
+    return notFound(c);
+  });
+
   const renderPhotoPage = (c: Context, post: Post | null, photoId: string) => {
     const photo = /^[A-Za-z0-9_-]{12}$/.test(photoId) ? getPhoto(ctx.db, photoId) : null;
-    if (!photo || !photo.derivatives || !post) return notFound(c);
-    if (post.visibility === "unlisted") c.header("X-Robots-Tag", "noindex");
+    if (!photo || !photo.derivatives) return notFound(c);
+    // A photo without a Post is public only through an Album, and then without any interaction.
+    if (!post && !isInAnyAlbum(ctx.db, photo.id)) return notFound(c);
+    if (post?.visibility === "unlisted") c.header("X-Robots-Tag", "noindex");
     return c.html(
       photoPage(
         chrome(),
         { post, photo },
         {
-          likes: reactionsFor(ctx.db, post.id, "like"),
-          boosts: reactionsFor(ctx.db, post.id, "boost"),
-          replies: replyTree(ctx.db, post.id),
+          likes: post ? reactionsFor(ctx.db, post.id, "like") : [],
+          boosts: post ? reactionsFor(ctx.db, post.id, "boost") : [],
+          replies: post ? replyTree(ctx.db, post.id) : [],
         },
       ),
     );

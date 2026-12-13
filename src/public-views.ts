@@ -5,7 +5,8 @@ import type { Post } from "./posts.js";
 import { captionToPageHtml } from "./tags.js";
 
 export interface StreamItem {
-  post: Post;
+  /** Null for a photo shown only through an Album. */
+  post: Post | null;
   photo: Photo;
 }
 
@@ -41,11 +42,11 @@ export function siteLayout(chrome: Chrome, title: string, body: string, opts: La
     ? `<a class="handle" href="${h(chrome.profileHref)}">${h(chrome.handle)}</a>`
     : "";
   return `${head(title, opts)}<body>
-<header class="top"><a class="site" href="/">${h(chrome.hostname)}</a><nav><a href="/">Stream</a></nav>${handle}</header>
+<header class="top"><a class="site" href="/">${h(chrome.hostname)}</a><nav><a href="/">Stream</a><a href="/albums">Albums</a></nav>${handle}</header>
 <main>${body}</main></body></html>`;
 }
 
-const altOf = (post: Post) => (post.decorative ? "" : post.altText);
+const altOf = (post: Post | null) => (post && !post.decorative ? post.altText : "");
 
 /** Quantised aspect-ratio class (ar-5 ... ar-30) so row layout needs no inline styles. */
 function aspectClass(photo: Photo): string {
@@ -85,7 +86,7 @@ export function tagPage(chrome: Chrome, tag: string, display: string, items: Str
   });
 }
 
-export function tagFeed(chrome: Chrome, tag: string, display: string, items: StreamItem[], updated: number): string {
+export function tagFeed(chrome: Chrome, tag: string, display: string, items: { post: Post; photo: Photo }[], updated: number): string {
   const self = `${chrome.origin}/tags/${encodeURIComponent(tag)}`;
   const entries = items
     .map(({ post, photo }) => {
@@ -100,6 +101,34 @@ export function tagFeed(chrome: Chrome, tag: string, display: string, items: Str
 ${entries}
 </feed>
 `;
+}
+
+export interface AlbumCard {
+  slug: string;
+  title: string;
+  count: number;
+  cover: Photo | null;
+}
+
+export function albumsPage(chrome: Chrome, albums: AlbumCard[]): string {
+  const cards = albums
+    .map((a) => {
+      const d = a.cover?.derivatives;
+      const img = d
+        ? `<picture><source type="image/webp" srcset="${h(d.thumb.webp)}"><img src="${h(d.thumb.jpeg)}" alt="" width="${a.cover!.width}" height="${a.cover!.height}" loading="lazy"></picture>`
+        : "";
+      return `<li><a href="/albums/${h(a.slug)}">${img}<span class="title">${h(a.title)}</span> <span class="muted">${a.count} ${a.count === 1 ? "photo" : "photos"}</span></a></li>`;
+    })
+    .join("");
+  const body = `<h1>Albums</h1>${cards ? `<ul class="albums">${cards}</ul>` : '<p class="muted">No albums yet.</p>'}`;
+  return siteLayout(chrome, `Albums · ${chrome.hostname}`, body, { canonicalUrl: `${chrome.origin}/albums` });
+}
+
+export function albumPage(chrome: Chrome, album: { slug: string; title: string; description: string }, items: StreamItem[]): string {
+  const body = `<h1>${h(album.title)}</h1>${album.description ? `<p class="description">${h(album.description)}</p>` : ""}${
+    items.length ? `<div class="rows">${items.map(tile).join("")}</div>` : '<p class="muted">No photos yet.</p>'
+  }`;
+  return siteLayout(chrome, `${album.title} · ${chrome.hostname}`, body, { canonicalUrl: `${chrome.origin}/albums/${album.slug}` });
 }
 
 export function streamPage(chrome: Chrome, items: StreamItem[], page: number, pages: number): string {
@@ -171,16 +200,16 @@ export function photoPage(chrome: Chrome, { post, photo }: StreamItem, interacti
   if (m.focalLength) details.push(["Focal length", m.focalLength]);
   details.push(["Taken", dateFormat.format(new Date(photo.takenAt))]);
 
-  const title = post.caption.split("\n")[0]!.slice(0, 80) || "Photo";
+  const title = post?.caption.split("\n")[0]!.slice(0, 80) || "Photo";
   const body = `<article class="photo">
 <picture><source type="image/webp" srcset="${h(d.display.webp)}"><img class="hero" src="${h(d.display.jpeg)}" alt="${h(altOf(post))}" width="${d.display.width}" height="${d.display.height}"></picture>
 <div class="cols">
-<div class="main"><div class="caption">${captionToPageHtml(post.caption, h)}</div>${reactionSummary(interactions)}${replySection(interactions.replies)}</div>
+<div class="main">${post ? `<div class="caption">${captionToPageHtml(post.caption, h)}</div>` : ""}${reactionSummary(interactions)}${replySection(interactions.replies)}</div>
 <aside><h2>Details</h2><dl>${details.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join("")}</dl></aside>
 </div></article>`;
   return siteLayout(chrome, `${title} · ${chrome.hostname}`, body, {
-    noindex: post.visibility === "unlisted",
-    activityPubUrl: `${chrome.origin}/posts/${post.id}`,
+    noindex: post?.visibility === "unlisted",
+    activityPubUrl: post ? `${chrome.origin}/posts/${post.id}` : undefined,
     canonicalUrl: `${chrome.origin}/photos/${photo.id}`,
   });
 }
@@ -225,7 +254,7 @@ function buildSiteCss(): string {
   return `*{box-sizing:border-box}
 body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#222;background:#fff}
 a{color:inherit}
-.top{display:flex;gap:24px;align-items:center;padding:14px 24px;border-bottom:1px solid #eee}
+.top{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;padding:14px 24px;border-bottom:1px solid #eee}
 .top .site{font-size:18px;font-weight:700;text-decoration:none}
 .top nav a{margin-right:16px;text-decoration:none;color:#555}
 main{padding:16px 24px 60px}
@@ -256,6 +285,10 @@ h2{font-size:16px;margin:0 0 8px}
 .thread li{margin:12px 0}.reply header{font-size:14px;color:#555;overflow-wrap:anywhere}
 .reply .handle,.reply .original{color:#555}.reply .text{white-space:pre-line;overflow-wrap:anywhere;margin-top:2px}
 .muted{color:#777}
+.albums{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
+.albums a{display:block;text-decoration:none}.albums img{display:block;width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:3px;background:#eee}.albums .title{font-weight:600}
+.description{max-width:60ch;overflow-wrap:anywhere}
+.top nav{display:flex}
 @media (max-width:700px){.cols{grid-template-columns:1fr}main{padding:12px}}
 `;
 }

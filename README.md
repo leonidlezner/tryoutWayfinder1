@@ -93,3 +93,9 @@ Under Account → Identity and moving (each action asks for your password again)
 - **Followers CSV:** a Mastodon-format file (`Account address,Show boosts,Notify on new posts,Languages`).
 
 **Changing the hostname is a Move to a new actor.** Fediverse identities are tied to the domain (`@you@domain`), so a new domain means a new account on this software. Set up the new site, add the old actor's address as an alias there, then move from the old site. Keep the old domain and site running for as long as you can: remote servers must be able to reach the old actor to confirm the move, and followers who have not moved yet still follow the old address. Posts and replies stay on the old site.
+
+## Albums
+
+Admin → Albums. An album has a title, an optional description, a cover (the first photo unless you pick one), an editable address (`/albums/<slug>`) and an optional default hashtag that the post composer suggests for photos in it. A photo can be in many albums. Photos are shown by date taken, oldest first, until you reorder them by hand (Move up / Move down); "Back to date order" undoes that. Renaming the address keeps every old address working with a permanent redirect.
+
+Public pages: `/albums` (overview) and `/albums/<slug>`. A photo without a Post that is in an album gets a public page without likes, boosts or replies; a photo that is in no album and has no Post is not public. Albums never federate and are not part of the Stream.

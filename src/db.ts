@@ -197,6 +197,31 @@ const migrations: { version: number; sql: string }[] = [
       used_at INTEGER
     ) STRICT;`,
   },
+  {
+    version: 10,
+    sql: `CREATE TABLE albums (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      default_tag TEXT NOT NULL,
+      cover_photo_id TEXT REFERENCES photos (id) ON DELETE SET NULL,
+      manual_order INTEGER NOT NULL CHECK (manual_order IN (0, 1)),
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE album_old_slugs (
+      slug TEXT PRIMARY KEY,
+      album_id TEXT NOT NULL REFERENCES albums (id) ON DELETE CASCADE
+    ) STRICT;
+    CREATE TABLE album_photos (
+      album_id TEXT NOT NULL REFERENCES albums (id) ON DELETE CASCADE,
+      photo_id TEXT NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
+      position INTEGER NOT NULL,
+      PRIMARY KEY (album_id, photo_id)
+    ) STRICT;
+    CREATE INDEX album_photos_photo ON album_photos (photo_id);`,
+  },
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

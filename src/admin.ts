@@ -26,6 +26,9 @@ import { changeOwnerEmail, changeOwnerPassword, getOwner, validateEmail, validat
 import { createReset, invalidateResets, resetIsValid } from "./resets.js";
 import { getPhoto, listPhotos, setTakenAt, type Photo } from "./photos.js";
 import { deletePost, getPostByPhoto, normalizePostInput, savePost, validatePostInput, type Post } from "./posts.js";
+import { suggestedTags } from "./albums.js";
+import { extractHashtags, normalizeTag } from "./tags.js";
+import { registerAlbums } from "./admin-albums.js";
 import { listFollowers } from "./followers.js";
 import { followersCsv, getIdentity, parseAliases, saveAliases } from "./identity.js";
 import { registerModeration } from "./admin-moderation.js";
@@ -264,12 +267,17 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     visibility: post?.visibility ?? "public",
   });
 
+  const suggestionsFor = (photoId: string, caption: string) => {
+    const used = new Set(extractHashtags(caption).map((t) => t.tag));
+    return suggestedTags(db, photoId).filter((s) => !used.has(normalizeTag(s.tag)));
+  };
+
   admin.get("/admin/photos/:id/post", (c) => {
     const photo = getPhoto(db, c.req.param("id"));
     if (!photo) return c.text("No such photo.", 404);
     if (photo.state !== "ready") return c.text("Only Ready photos can be posted.", 409);
     const post = getPostByPhoto(db, photo.id);
-    return c.html(adminLayout("Post photo", "library", c.get("session"), composerPage(photo, post, c.get("session"), composerValues(post))));
+    return c.html(adminLayout("Post photo", "library", c.get("session"), composerPage(photo, post, c.get("session"), composerValues(post), [], suggestionsFor(photo.id, composerValues(post).caption))));
   });
 
   admin.post("/admin/photos/:id/post", async (c) => {
@@ -289,7 +297,7 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     if (errors.length) {
       const session = c.get("session");
       return c.html(
-        adminLayout("Post photo", "library", session, composerPage(photo, existing, session, { ...input }, errors)),
+        adminLayout("Post photo", "library", session, composerPage(photo, existing, session, { ...input }, errors, suggestionsFor(photo.id, input.caption))),
         400,
       );
     }
@@ -437,7 +445,6 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     if (!setTakenAt(db, c.req.param("id"), ms)) return c.text("No such photo.", 404);
     return c.redirect("/admin", 302);
   });
-  admin.get("/admin/albums", (c) => shell("Albums", "albums", "<h1>Albums</h1><p class=\"muted\">No albums yet.</p>")(c));
 
   // ---- Forgotten password ----------------------------------------------------------------------
 
@@ -599,6 +606,7 @@ The link works once. If you did not ask for this, ignore this email: your passwo
   });
 
   registerModeration(admin, ctx, wantsJson, requireFresh);
+  registerAlbums(admin, ctx, wantsJson);
 
   admin.get("/admin/followers", (c) => {
     const followers = listFollowers(db);
