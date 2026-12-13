@@ -51,3 +51,17 @@ export function captionToHtml(caption: string, tagUrl: (tag: string) => string, 
     })
     .join("");
 }
+
+/** The caption for a web page: escaped text with hashtags linked to their tag page, line breaks kept. */
+export function captionToPageHtml(caption: string, escape: (s: string) => string): string {
+  let out = "";
+  let last = 0;
+  for (const m of caption.matchAll(HASHTAG)) {
+    const display = m[1]!;
+    if (/^\d+$/.test(display) || display.length > MAX_TAG_LENGTH) continue;
+    out += escape(caption.slice(last, m.index));
+    out += `<a href="/tags/${encodeURIComponent(normalizeTag(display))}" rel="tag">#${escape(display)}</a>`;
+    last = m.index + m[0].length;
+  }
+  return (out + escape(caption.slice(last))).replace(/\n/g, "<br>");
+}

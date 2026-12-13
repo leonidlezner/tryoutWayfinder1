@@ -2,6 +2,7 @@ import { escapeHtml as h } from "./html.js";
 import type { Reaction, ReplyNode } from "./interactions.js";
 import type { Photo } from "./photos.js";
 import type { Post } from "./posts.js";
+import { captionToPageHtml } from "./tags.js";
 
 export interface StreamItem {
   post: Post;
@@ -22,6 +23,8 @@ export interface LayoutOptions {
   /** The ActivityPub document that describes this page, advertised with rel="alternate". */
   activityPubUrl?: string;
   canonicalUrl?: string;
+  /** An Atom feed for this page, advertised with rel="alternate". */
+  feedUrl?: string;
 }
 
 const head = (title: string, opts: LayoutOptions = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -29,7 +32,7 @@ const head = (title: string, opts: LayoutOptions = {}) => `<!doctype html><html 
   opts.noindex ? '\n<meta name="robots" content="noindex,nofollow">' : ""
 }${opts.canonicalUrl ? `\n<link rel="canonical" href="${h(opts.canonicalUrl)}">` : ""}${
   opts.activityPubUrl ? `\n<link rel="alternate" type="application/activity+json" href="${h(opts.activityPubUrl)}">` : ""
-}
+}${opts.feedUrl ? `\n<link rel="alternate" type="application/atom+xml" href="${h(opts.feedUrl)}">` : ""}
 <title>${h(title)}</title>
 <link rel="stylesheet" href="/static/site.css"></head>`;
 
@@ -55,10 +58,10 @@ export function tile({ post, photo }: StreamItem): string {
   return `<a class="tile ${aspectClass(photo)}" href="/photos/${h(photo.id)}"><picture><source type="image/webp" srcset="${h(d.thumb.webp)}"><img src="${h(d.thumb.jpeg)}" alt="${h(altOf(post))}" width="${photo.width}" height="${photo.height}" loading="lazy"></picture></a>`;
 }
 
-function pageLinks(current: number, pages: number): string {
+function pageLinks(current: number, pages: number, base = "/"): string {
   const wanted = new Set<number>([1, pages, current - 2, current - 1, current, current + 1, current + 2]);
   const nums = [...wanted].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
-  const href = (n: number) => (n === 1 ? "/" : `/?page=${n}`);
+  const href = (n: number) => (n === 1 ? base : `${base}?page=${n}`);
   const items: string[] = [];
   let last = 0;
   for (const n of nums) {
@@ -71,6 +74,32 @@ function pageLinks(current: number, pages: number): string {
   const prev = current > 1 ? `<a rel="prev" href="${href(current - 1)}">Newer</a>` : "";
   const next = current < pages ? `<a rel="next" href="${href(current + 1)}">Older</a>` : "";
   return `<nav class="pager" aria-label="Pages">${prev}${items.join("")}${next}</nav>`;
+}
+
+export function tagPage(chrome: Chrome, tag: string, display: string, items: StreamItem[], page: number, pages: number): string {
+  const base = `/tags/${encodeURIComponent(tag)}`;
+  const body = `<h1>#${h(display)}</h1><div class="rows">${items.map(tile).join("")}</div>${pages > 1 ? pageLinks(page, pages, base) : ""}`;
+  return siteLayout(chrome, `#${display} · ${chrome.hostname}`, body, {
+    canonicalUrl: `${chrome.origin}${base}`,
+    feedUrl: `${base}/feed.atom`,
+  });
+}
+
+export function tagFeed(chrome: Chrome, tag: string, display: string, items: StreamItem[], updated: number): string {
+  const self = `${chrome.origin}/tags/${encodeURIComponent(tag)}`;
+  const entries = items
+    .map(({ post, photo }) => {
+      const url = `${chrome.origin}/photos/${photo.id}`;
+      const d = photo.derivatives!;
+      const title = post.caption.split("\n")[0]!.slice(0, 80) || "Photo";
+      return `<entry><id>${h(url)}</id><title>${h(title)}</title><link rel="alternate" href="${h(url)}"/><published>${new Date(post.postedAt).toISOString()}</published><updated>${new Date(post.updatedAt).toISOString()}</updated><content type="html">${h(`<p><img src="${chrome.origin}${d.display.jpeg}" alt="${h(altOf(post))}"></p><p>${captionToPageHtml(post.caption, h)}</p>`)}</content></entry>`;
+    })
+    .join("\n");
+  return `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><id>${h(self)}</id><title>#${h(display)} · ${h(chrome.hostname)}</title><link rel="self" href="${h(self)}/feed.atom"/><link rel="alternate" href="${h(self)}"/><updated>${new Date(updated).toISOString()}</updated>
+${entries}
+</feed>
+`;
 }
 
 export function streamPage(chrome: Chrome, items: StreamItem[], page: number, pages: number): string {
@@ -146,7 +175,7 @@ export function photoPage(chrome: Chrome, { post, photo }: StreamItem, interacti
   const body = `<article class="photo">
 <picture><source type="image/webp" srcset="${h(d.display.webp)}"><img class="hero" src="${h(d.display.jpeg)}" alt="${h(altOf(post))}" width="${d.display.width}" height="${d.display.height}"></picture>
 <div class="cols">
-<div class="main"><div class="caption">${post.caption ? h(post.caption) : ""}</div>${reactionSummary(interactions)}${replySection(interactions.replies)}</div>
+<div class="main"><div class="caption">${captionToPageHtml(post.caption, h)}</div>${reactionSummary(interactions)}${replySection(interactions.replies)}</div>
 <aside><h2>Details</h2><dl>${details.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join("")}</dl></aside>
 </div></article>`;
   return siteLayout(chrome, `${title} · ${chrome.hostname}`, body, {

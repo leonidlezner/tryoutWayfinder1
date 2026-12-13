@@ -78,3 +78,7 @@ The first time, install the browser for the UI tests: `npx playwright install ch
 ## Email notifications
 
 The admin Inbox is the source of truth; email is only a nudge. With SMTP configured, the site sends at most one email an hour, only when something is new, after a five-minute settle time so a burst goes out together. Defaults: held replies and mentions on; new followers and ordinary replies off. Change this under Account, which also has a master switch. Emails contain only counts and a link to `/admin/inbox` (sign-in required), never reply text or remote handles. A failed send is retried after 1, 5 and 15 minutes; after that, every admin page shows "Notification emails are failing" and sending continues hourly. The inbox is never affected.
+
+## Tag pages
+
+`/tags/<tag>` lists the Public Posts that use a hashtag, newest first, with numbered pages and an Atom feed at `/tags/<tag>/feed.atom`. Tags are case-insensitive (the URL is lowercase; the heading uses the casing of the most recent Post). Unlisted Posts never appear, and there is no tag index. Hashtags in captions on photo pages link to these pages.

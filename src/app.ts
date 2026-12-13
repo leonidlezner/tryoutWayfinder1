@@ -11,12 +11,16 @@ import { findReply, reactionsFor, replyTree } from "./interactions.js";
 import { getPhoto, type PhotoService } from "./photos.js";
 import {
   countPublicPosts,
+  countPublicPostsByTag,
   getPostById,
   getPostByPhoto,
   isTombstoned,
   listPublicPosts,
+  listPublicPostsByTag,
+  tagDisplay,
   type Post,
 } from "./posts.js";
+import { normalizeTag } from "./tags.js";
 import { bioToHtml, getProfile } from "./profile.js";
 import {
   goneOrMissingPage,
@@ -24,6 +28,8 @@ import {
   profilePage,
   SITE_CSS,
   streamPage,
+  tagFeed,
+  tagPage,
   type Chrome,
 } from "./public-views.js";
 import { baseSecurityHeaders, publicHeaders } from "./security.js";
@@ -113,6 +119,7 @@ export function createApp(ctx: AppContext): Hono {
   app.use("/photos/*", publicHeaders);
   app.use("/posts/*", publicHeaders);
   app.use("/users/*", publicHeaders);
+  app.use("/tags/*", publicHeaders);
 
   app.get("/static/site.css", (c) =>
     c.body(SITE_CSS, 200, {
@@ -135,6 +142,35 @@ export function createApp(ctx: AppContext): Hono {
       return photo?.derivatives ? [{ post, photo }] : [];
     });
     return c.html(streamPage(chrome(), items, page, pages));
+  });
+
+  const tagItems = (tag: string, limit: number, offset: number) =>
+    listPublicPostsByTag(ctx.db, tag, limit, offset).flatMap((post) => {
+      const photo = getPhoto(ctx.db, post.photoId);
+      return photo?.derivatives ? [{ post, photo }] : [];
+    });
+  const FEED_SIZE = 50;
+
+  app.get("/tags/:tag/feed.atom", (c) => {
+    const tag = normalizeTag(c.req.param("tag"));
+    const display = tagDisplay(ctx.db, tag);
+    if (!display) return notFound(c);
+    const items = tagItems(tag, FEED_SIZE, 0);
+    const updated = Math.max(0, ...items.map((i) => i.post.updatedAt));
+    return c.body(tagFeed(chrome(), tag, display, items, updated), 200, {
+      "Content-Type": "application/atom+xml; charset=utf-8",
+    });
+  });
+
+  app.get("/tags/:tag", (c) => {
+    const tag = normalizeTag(c.req.param("tag"));
+    const display = tagDisplay(ctx.db, tag);
+    if (!display) return notFound(c);
+    const raw = c.req.query("page");
+    const page = raw === undefined ? 1 : /^\d+$/.test(raw) ? Number(raw) : 0;
+    const pages = Math.max(1, Math.ceil(countPublicPostsByTag(ctx.db, tag) / ctx.pageSize));
+    if (page < 1 || page > pages) return notFound(c);
+    return c.html(tagPage(chrome(), tag, display, tagItems(tag, ctx.pageSize, (page - 1) * ctx.pageSize), page, pages));
   });
 
   const renderPhotoPage = (c: Context, post: Post | null, photoId: string) => {

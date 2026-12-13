@@ -165,3 +165,35 @@ export function countPublicPosts(db: DatabaseSync): number {
 export function isTombstoned(db: DatabaseSync, kind: "photo" | "post" | "reply", id: string): boolean {
   return tombstonedAt(db, kind, id) !== null;
 }
+
+const TAG_FILTER = `po.visibility = 'public' AND ph.state = 'ready'
+  AND EXISTS (SELECT 1 FROM post_tags t WHERE t.post_id = po.id AND t.tag = ?)`;
+
+export function listPublicPostsByTag(db: DatabaseSync, tag: string, limit: number, offset: number): Post[] {
+  const rows = db
+    .prepare(
+      `SELECT po.* FROM posts po JOIN photos ph ON ph.id = po.photo_id
+       WHERE ${TAG_FILTER} ORDER BY po.posted_at DESC, po.rowid DESC LIMIT ? OFFSET ?`,
+    )
+    .all(tag, limit, offset) as unknown as Row[];
+  return rows.map((r) => toPost(db, r));
+}
+
+export function countPublicPostsByTag(db: DatabaseSync, tag: string): number {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS n FROM posts po JOIN photos ph ON ph.id = po.photo_id WHERE ${TAG_FILTER}`)
+    .get(tag) as { n: number };
+  return row.n;
+}
+
+/** The casing used by the most recent Public Post that has the tag. */
+export function tagDisplay(db: DatabaseSync, tag: string): string | null {
+  const row = db
+    .prepare(
+      `SELECT t.display FROM post_tags t JOIN posts po ON po.id = t.post_id JOIN photos ph ON ph.id = po.photo_id
+       WHERE t.tag = ? AND po.visibility = 'public' AND ph.state = 'ready'
+       ORDER BY po.posted_at DESC, po.rowid DESC LIMIT 1`,
+    )
+    .get(tag) as { display: string } | undefined;
+  return row?.display ?? null;
+}
