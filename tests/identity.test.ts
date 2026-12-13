@@ -332,7 +332,7 @@ describe("the same URL serves HTML or ActivityPub", () => {
     expect(html).toContain("@ansel@photos.test");
     expect(html).toContain("<h1>Ansel</h1>");
     expect(html).toContain('rel="alternate" type="application/activity+json" href="https://photos.test/users/ansel"');
-    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/<script(?![^>]*application\/ld\+json)/i); // no code; the JSON-LD data block is not code
   });
 
   it("shows the Handle in the site header", async () => {

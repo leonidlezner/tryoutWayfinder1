@@ -176,3 +176,11 @@ Database changes are applied automatically at start. Take a backup first if the 
 ### Moving between Docker and systemd
 
 The data directory has the same layout on both paths, so a site can move between them: stop the app, copy the folder (`docker run --rm -v photo-data:/data -v "$PWD":/out busybox cp -a /data/. /out/` in one direction, `rsync` into the volume in the other), and make sure the new owner of the files matches the user the app runs as (`photosite` natively, `node` (uid 1000) in the image). Keep `SITE_HOSTNAME` the same. Using `cli backup` and `cli restore` does the same job without worrying about file ownership.
+
+## Discovery: feeds, previews, sitemap, robots
+
+- **Atom feeds** (20 newest entries, the display picture in each): `/feed.atom` for the Stream, `/albums/<slug>/feed.atom` for an album, `/tags/<tag>/feed.atom` for a tag. Pages advertise their feed with `rel="alternate"`. Unlisted Posts never appear in a feed.
+- **Link previews and search:** every public page has a canonical URL, OpenGraph and Twitter Card tags; Photo pages also carry a JSON-LD `ImageObject` (name, caption, alt text, dates, author). Unlisted photo pages stay `noindex`.
+- **`/sitemap.xml`:** the Stream, Albums overview, profile, non-empty albums, Public Post and album photo pages, and tag pages used by 3 or more Public Posts. Unlisted Posts and private photos are left out.
+- **`/robots.txt`:** turns away known AI-training crawlers (GPTBot, ClaudeBot, CCBot, Google-Extended, Applebot-Extended, Bytespider and others) and keeps `/admin` out of search. It says nothing about `/users`, `/inbox`, `/posts`, `/.well-known` or `/nodeinfo`, so federation is unaffected. Every public page also carries `<meta name="robots" content="noai,noimageai">`. These are requests; a crawler that ignores them cannot be stopped by this site.
+- Deleted Posts and Photos answer `410 Gone` (with a `Tombstone` for ActivityPub clients); unknown addresses answer `404`.

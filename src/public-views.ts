@@ -3,6 +3,7 @@ import type { Reaction, ReplyNode } from "./interactions.js";
 import type { Photo } from "./photos.js";
 import type { Post } from "./posts.js";
 import { captionToPageHtml } from "./tags.js";
+import { jsonForScript } from "./discovery.js";
 
 export interface StreamItem {
   /** Null for a photo shown only through an Album. */
@@ -17,6 +18,8 @@ export interface Chrome {
   /** The owner's Handle, e.g. @ansel@photos.example, once an owner exists. */
   handle?: string;
   profileHref?: string;
+  /** The owner's display name, for feeds and structured data. */
+  authorName?: string;
 }
 
 export interface LayoutOptions {
@@ -26,25 +29,58 @@ export interface LayoutOptions {
   canonicalUrl?: string;
   /** An Atom feed for this page, advertised with rel="alternate". */
   feedUrl?: string;
+  /** What a link preview (OpenGraph, Twitter Card) shows. The image is a path or absolute URL. */
+  preview?: { title: string; description: string; image: { url: string; alt: string; width?: number; height?: number } | null; type?: "website" | "article" };
+  /** Structured data for search engines, as a JSON-LD object. */
+  jsonLd?: unknown;
 }
 
-const head = (title: string, opts: LayoutOptions = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">${
-  opts.noindex ? '\n<meta name="robots" content="noindex,nofollow">' : ""
-}${opts.canonicalUrl ? `\n<link rel="canonical" href="${h(opts.canonicalUrl)}">` : ""}${
+const absolute = (origin: string, url: string) => (/^https?:\/\//.test(url) ? url : `${origin}${url}`);
+
+function previewTags(origin: string, siteName: string, opts: LayoutOptions): string {
+  const p = opts.preview;
+  if (!p) return "";
+  const image = p.image;
+  const tags: [string, string, string][] = [
+    ["property", "og:site_name", siteName],
+    ["property", "og:type", p.type ?? "website"],
+    ["property", "og:title", p.title],
+    ["property", "og:description", p.description],
+    ["property", "og:url", opts.canonicalUrl ?? origin],
+    ["name", "twitter:card", image ? "summary_large_image" : "summary"],
+    ["name", "twitter:title", p.title],
+    ["name", "twitter:description", p.description],
+  ];
+  if (image) {
+    const url = absolute(origin, image.url);
+    tags.push(["property", "og:image", url], ["property", "og:image:alt", image.alt], ["name", "twitter:image", url], ["name", "twitter:image:alt", image.alt]);
+    if (image.width) tags.push(["property", "og:image:width", String(image.width)]);
+    if (image.height) tags.push(["property", "og:image:height", String(image.height)]);
+  }
+  return "\n" + tags.map(([attr, key, value]) => `<meta ${attr}="${key}" content="${h(value)}">`).join("\n");
+}
+
+const head = (title: string, opts: LayoutOptions = {}, chrome?: Chrome) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="${opts.noindex ? "noindex,nofollow," : ""}noai,noimageai">${chrome ? previewTags(chrome.origin, chrome.hostname, opts) : ""}${opts.canonicalUrl ? `\n<link rel="canonical" href="${h(opts.canonicalUrl)}">` : ""}${
   opts.activityPubUrl ? `\n<link rel="alternate" type="application/activity+json" href="${h(opts.activityPubUrl)}">` : ""
 }${opts.feedUrl ? `\n<link rel="alternate" type="application/atom+xml" href="${h(opts.feedUrl)}">` : ""}
-<title>${h(title)}</title>
+<title>${h(title)}</title>${opts.jsonLd ? `\n<script type="application/ld+json">${jsonForScript(opts.jsonLd)}</script>` : ""}
 <link rel="stylesheet" href="/static/site.css"></head>`;
 
 export function siteLayout(chrome: Chrome, title: string, body: string, opts: LayoutOptions = {}): string {
   const handle = chrome.handle && chrome.profileHref
     ? `<a class="handle" href="${h(chrome.profileHref)}">${h(chrome.handle)}</a>`
     : "";
-  return `${head(title, opts)}<body>
+  return `${head(title, opts, chrome)}<body>
 <header class="top"><a class="site" href="/">${h(chrome.hostname)}</a><nav><a href="/">Stream</a><a href="/albums">Albums</a></nav>${handle}</header>
 <main>${body}</main></body></html>`;
 }
+
+const previewImage = (item: StreamItem | undefined) => {
+  const d = item?.photo.derivatives?.display;
+  return d ? { url: d.jpeg, alt: altOf(item!.post), width: d.width, height: d.height } : null;
+};
 
 const altOf = (post: Post | null) => (post && !post.decorative ? post.altText : "");
 
@@ -81,26 +117,10 @@ export function tagPage(chrome: Chrome, tag: string, display: string, items: Str
   const base = `/tags/${encodeURIComponent(tag)}`;
   const body = `<h1>#${h(display)}</h1><div class="rows">${items.map(tile).join("")}</div>${pages > 1 ? pageLinks(page, pages, base) : ""}`;
   return siteLayout(chrome, `#${display} · ${chrome.hostname}`, body, {
-    canonicalUrl: `${chrome.origin}${base}`,
+    canonicalUrl: `${chrome.origin}${base}${page > 1 ? `?page=${page}` : ""}`,
     feedUrl: `${base}/feed.atom`,
+    preview: { title: `#${display}`, description: `Photos tagged #${display} on ${chrome.hostname}`, image: previewImage(items[0]) },
   });
-}
-
-export function tagFeed(chrome: Chrome, tag: string, display: string, items: { post: Post; photo: Photo }[], updated: number): string {
-  const self = `${chrome.origin}/tags/${encodeURIComponent(tag)}`;
-  const entries = items
-    .map(({ post, photo }) => {
-      const url = `${chrome.origin}/photos/${photo.id}`;
-      const d = photo.derivatives!;
-      const title = post.caption.split("\n")[0]!.slice(0, 80) || "Photo";
-      return `<entry><id>${h(url)}</id><title>${h(title)}</title><link rel="alternate" href="${h(url)}"/><published>${new Date(post.postedAt).toISOString()}</published><updated>${new Date(post.updatedAt).toISOString()}</updated><content type="html">${h(`<p><img src="${chrome.origin}${d.display.jpeg}" alt="${h(altOf(post))}"></p><p>${captionToPageHtml(post.caption, h)}</p>`)}</content></entry>`;
-    })
-    .join("\n");
-  return `<?xml version="1.0" encoding="utf-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom"><id>${h(self)}</id><title>#${h(display)} · ${h(chrome.hostname)}</title><link rel="self" href="${h(self)}/feed.atom"/><link rel="alternate" href="${h(self)}"/><updated>${new Date(updated).toISOString()}</updated>
-${entries}
-</feed>
-`;
 }
 
 export interface AlbumCard {
@@ -121,21 +141,42 @@ export function albumsPage(chrome: Chrome, albums: AlbumCard[]): string {
     })
     .join("");
   const body = `<h1>Albums</h1>${cards ? `<ul class="albums">${cards}</ul>` : '<p class="muted">No albums yet.</p>'}`;
-  return siteLayout(chrome, `Albums · ${chrome.hostname}`, body, { canonicalUrl: `${chrome.origin}/albums` });
+  const cover = albums.find((a) => a.cover?.derivatives)?.cover;
+  const d = cover?.derivatives?.display;
+  return siteLayout(chrome, `Albums · ${chrome.hostname}`, body, {
+    canonicalUrl: `${chrome.origin}/albums`,
+    preview: {
+      title: `Albums · ${chrome.hostname}`,
+      description: `Photo albums on ${chrome.hostname}`,
+      image: d ? { url: d.jpeg, alt: "", width: d.width, height: d.height } : null,
+    },
+  });
 }
 
 export function albumPage(chrome: Chrome, album: { slug: string; title: string; description: string }, items: StreamItem[]): string {
   const body = `<h1>${h(album.title)}</h1>${album.description ? `<p class="description">${h(album.description)}</p>` : ""}${
     items.length ? `<div class="rows">${items.map(tile).join("")}</div>` : '<p class="muted">No photos yet.</p>'
   }`;
-  return siteLayout(chrome, `${album.title} · ${chrome.hostname}`, body, { canonicalUrl: `${chrome.origin}/albums/${album.slug}` });
+  return siteLayout(chrome, `${album.title} · ${chrome.hostname}`, body, {
+    canonicalUrl: `${chrome.origin}/albums/${album.slug}`,
+    feedUrl: `/albums/${album.slug}/feed.atom`,
+    preview: {
+      title: album.title,
+      description: album.description || `${items.length} ${items.length === 1 ? "photo" : "photos"} on ${chrome.hostname}`,
+      image: previewImage(items[0]),
+    },
+  });
 }
 
 export function streamPage(chrome: Chrome, items: StreamItem[], page: number, pages: number): string {
   const body = items.length
     ? `<div class="rows">${items.map(tile).join("")}</div>${pages > 1 ? pageLinks(page, pages) : ""}`
     : '<p class="muted">No photos yet.</p>';
-  return siteLayout(chrome, chrome.hostname, body);
+  return siteLayout(chrome, chrome.hostname, body, {
+    canonicalUrl: `${chrome.origin}/${page > 1 ? `?page=${page}` : ""}`,
+    feedUrl: "/feed.atom",
+    preview: { title: chrome.hostname, description: `Photos by ${chrome.handle ?? chrome.hostname}`, image: previewImage(items[0]) },
+  });
 }
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
@@ -211,6 +252,27 @@ export function photoPage(chrome: Chrome, { post, photo }: StreamItem, interacti
     noindex: post?.visibility === "unlisted",
     activityPubUrl: post ? `${chrome.origin}/posts/${post.id}` : undefined,
     canonicalUrl: `${chrome.origin}/photos/${photo.id}`,
+    preview: {
+      title,
+      description: post?.caption.replace(/\s+/g, " ").slice(0, 200) || `A photo on ${chrome.hostname}`,
+      image: previewImage({ post, photo }),
+      type: "article",
+    },
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "ImageObject",
+      name: title,
+      url: `${chrome.origin}/photos/${photo.id}`,
+      contentUrl: `${chrome.origin}${d.display.jpeg}`,
+      thumbnailUrl: `${chrome.origin}${d.thumb.jpeg}`,
+      width: d.display.width,
+      height: d.display.height,
+      ...(post?.caption ? { caption: post.caption } : {}),
+      ...(altOf(post) ? { description: altOf(post) } : {}),
+      datePublished: new Date(post?.postedAt ?? photo.takenAt).toISOString(),
+      uploadDate: new Date(photo.createdAt).toISOString(),
+      author: { "@type": "Person", name: chrome.authorName ?? chrome.handle ?? chrome.hostname, ...(chrome.profileHref ? { url: `${chrome.origin}${chrome.profileHref}` } : {}) },
+    },
   });
 }
 

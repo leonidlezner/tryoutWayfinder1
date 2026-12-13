@@ -158,7 +158,7 @@ describe("public Stream and Photo page", () => {
     const res = await site.fetch("/");
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/<script(?![^>]*application\/ld\+json)/i); // no code; the JSON-LD data block is not code
     expect(html).not.toMatch(/ style=/i);
     const posOfC = html.indexOf(`/photos/${c}`);
     const posOfA = html.indexOf(`/photos/${a}`);
@@ -185,7 +185,7 @@ describe("public Stream and Photo page", () => {
     const derivatives = (await photo(id)).derivatives!;
     expect(html).toContain(derivatives.display.jpeg);
     expect(html).toContain(derivatives.display.webp);
-    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/<script(?![^>]*application\/ld\+json)/i); // no code; the JSON-LD data block is not code
     expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
   });
 

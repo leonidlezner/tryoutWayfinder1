@@ -8,6 +8,7 @@ import type { Mailer } from "./mailer.js";
 import type { Publisher } from "./publisher.js";
 import { getOwner } from "./owner.js";
 import { coverOf, getAlbumByOldSlug, getAlbumBySlug, isInAnyAlbum, listAlbums, members } from "./albums.js";
+import { atomFeed, FEED_SIZE, robotsTxt, sitemapXml, type FeedItem, type SitemapEntry } from "./discovery.js";
 import { getIdentity } from "./identity.js";
 import { findReply, reactionsFor, replyTree } from "./interactions.js";
 import { getPhoto, type PhotoService } from "./photos.js";
@@ -19,6 +20,7 @@ import {
   isTombstoned,
   listPublicPosts,
   listPublicPostsByTag,
+  popularTags,
   tagDisplay,
   type Post,
 } from "./posts.js";
@@ -32,7 +34,6 @@ import {
   profilePage,
   SITE_CSS,
   streamPage,
-  tagFeed,
   tagPage,
   type Chrome,
   type StreamItem,
@@ -78,6 +79,7 @@ export function createApp(ctx: AppContext): Hono {
       origin: ctx.origin,
       handle: owner ? `@${owner.fediverseName}@${ctx.hostname}` : undefined,
       profileHref: owner ? `/users/${owner.fediverseName}` : undefined,
+      authorName: owner ? getProfile(ctx.db).displayName || owner.fediverseName : undefined,
     };
   };
 
@@ -165,17 +167,25 @@ export function createApp(ctx: AppContext): Hono {
       const photo = getPhoto(ctx.db, post.photoId);
       return photo?.derivatives ? [{ post, photo }] : [];
     });
-  const FEED_SIZE = 50;
+
+  const feedResponse = (c: Context, path: string, title: string, items: FeedItem[]) =>
+    c.body(atomFeed({ origin: ctx.origin, path, title, author: chrome().authorName ?? ctx.hostname, items }), 200, {
+      "Content-Type": "application/atom+xml; charset=utf-8",
+    });
 
   app.get("/tags/:tag/feed.atom", (c) => {
     const tag = normalizeTag(c.req.param("tag"));
     const display = tagDisplay(ctx.db, tag);
     if (!display) return notFound(c);
-    const items = tagItems(tag, FEED_SIZE, 0);
-    const updated = Math.max(0, ...items.map((i) => i.post.updatedAt));
-    return c.body(tagFeed(chrome(), tag, display, items, updated), 200, {
-      "Content-Type": "application/atom+xml; charset=utf-8",
+    return feedResponse(c, `/tags/${encodeURIComponent(tag)}`, `#${display} · ${ctx.hostname}`, tagItems(tag, FEED_SIZE, 0));
+  });
+
+  app.get("/feed.atom", (c) => {
+    const items = listPublicPosts(ctx.db, FEED_SIZE, 0).flatMap((post) => {
+      const photo = getPhoto(ctx.db, post.photoId);
+      return photo?.derivatives ? [{ post, photo }] : [];
     });
+    return feedResponse(c, "/", ctx.hostname, items);
   });
 
   app.get("/tags/:tag", (c) => {
@@ -204,6 +214,41 @@ export function createApp(ctx: AppContext): Hono {
       return [{ slug: album.slug, title: album.title, count: items.length, cover }];
     });
     return c.html(albumsPage(chrome(), cards));
+  });
+
+  app.get("/albums/:slug/feed.atom", (c) => {
+    const album = getAlbumBySlug(ctx.db, c.req.param("slug"));
+    if (!album) return notFound(c);
+    const items = albumItems(album.id)
+      .filter((i) => !i.post || i.post.visibility === "public")
+      .sort((a, b) => (b.post?.postedAt ?? b.photo.takenAt) - (a.post?.postedAt ?? a.photo.takenAt))
+      .slice(0, FEED_SIZE);
+    return feedResponse(c, `/albums/${album.slug}`, `${album.title} · ${ctx.hostname}`, items);
+  });
+
+  app.get("/robots.txt", (c) => c.body(robotsTxt(ctx.origin), 200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" }));
+
+  app.get("/sitemap.xml", (c) => {
+    const entries: SitemapEntry[] = [];
+    const seen = new Set<string>();
+    const add = (path: string, lastmod?: number) => {
+      if (!seen.has(path)) {
+        seen.add(path);
+        entries.push({ loc: `${ctx.origin}${path}`, lastmod });
+      }
+    };
+    const posts = listPublicPosts(ctx.db, 1_000_000, 0);
+    add("/", Math.max(0, ...posts.map((p) => p.updatedAt)) || undefined);
+    add("/albums");
+    const owner = getOwner(ctx.db);
+    if (owner) add(`/users/${owner.fediverseName}`);
+    for (const album of listAlbums(ctx.db)) if (albumItems(album.id).length) add(`/albums/${album.slug}`);
+    for (const tag of popularTags(ctx.db, 3)) add(`/tags/${encodeURIComponent(tag)}`);
+    for (const post of posts) if (getPhoto(ctx.db, post.photoId)?.derivatives) add(`/photos/${post.photoId}`, post.updatedAt);
+    for (const album of listAlbums(ctx.db)) {
+      for (const item of albumItems(album.id)) if (!item.post) add(`/photos/${item.photo.id}`, item.photo.createdAt);
+    }
+    return c.body(sitemapXml(entries), 200, { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" });
   });
 
   app.get("/albums/:slug", (c) => {

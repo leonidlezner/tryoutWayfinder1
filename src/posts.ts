@@ -197,3 +197,15 @@ export function tagDisplay(db: DatabaseSync, tag: string): string | null {
     .get(tag) as { display: string } | undefined;
   return row?.display ?? null;
 }
+
+/** Tags used by at least `min` Public Posts, for the sitemap. */
+export function popularTags(db: DatabaseSync, min: number): string[] {
+  return (
+    db
+      .prepare(
+        `SELECT t.tag FROM post_tags t JOIN posts po ON po.id = t.post_id JOIN photos ph ON ph.id = po.photo_id
+         WHERE po.visibility = 'public' AND ph.state = 'ready' GROUP BY t.tag HAVING COUNT(*) >= ? ORDER BY t.tag`,
+      )
+      .all(min) as { tag: string }[]
+  ).map((r) => r.tag);
+}
