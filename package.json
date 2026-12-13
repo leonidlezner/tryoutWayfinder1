@@ -11,7 +11,9 @@
     "start": "node dist/server.js",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:ui": "playwright test",
+    "test:all": "npm run typecheck && vitest run && playwright test"
   },
   "dependencies": {
     "@fedify/fedify": "^2.4.6",
@@ -27,6 +29,7 @@
     "undici": "^8.14.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
     "tsx": "^4.23.16",

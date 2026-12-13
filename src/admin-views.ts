@@ -162,7 +162,7 @@ export function sessionsPage(sessions: Session[], current: Session): string {
 export const ADMIN_CSS = `
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.45 system-ui,sans-serif;color:#222;background:#fff}
-header{display:flex;justify-content:space-between;align-items:center;padding:10px 24px;border-bottom:1px solid #eee}
+body > header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:10px 24px;border-bottom:1px solid #eee}
 nav a,.account a{margin-right:16px;text-decoration:none;color:#555}
 nav a[aria-current],.account a[aria-current]{color:#000;font-weight:600}
 .account{display:flex;align-items:center}.account form{display:inline}
@@ -184,10 +184,17 @@ fieldset{border:1px solid #ddd;border-radius:4px;margin:12px 0}
 .mod-reply{border:1px solid #e5e5e5;border-radius:6px;padding:10px 12px;margin:10px 0}
 .mod-reply header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .mod-reply .text{white-space:pre-line;overflow-wrap:anywhere;margin:6px 0}.reason{color:#a60;margin:4px 0}
-.actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.inline-form{display:inline}
+.mod-reply .actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.inline-form{display:inline}
 .block-domain{display:inline-flex;gap:4px}.block-domain input{width:130px;padding:4px}
 .reply-form{margin-top:8px;max-width:520px}.feed{list-style:none;padding:0}.feed li{margin:8px 0}
 .careful{margin-bottom:16px}.pill.hold{background:#ffe0b3}
+.badge{display:inline-block;background:#c33;color:#fff;border-radius:9px;padding:0 6px;font-size:11px;line-height:17px;font-weight:600;vertical-align:middle}
+form.composer + form{margin-top:16px}
+@media (max-width:700px){
+body > header{padding:10px 12px}main{padding:12px 12px 60px}
+.account{flex-wrap:wrap;gap:6px 0}table{display:block;overflow-x:auto}
+.link-row{grid-template-columns:1fr}.mod-reply header{gap:4px 8px}
+}
 .notice{background:#e8f5e9;padding:8px;border-radius:4px}
 .link-row{display:grid;grid-template-columns:1fr 2fr auto;gap:10px;align-items:end}
 .profile-img{display:block;max-width:100%;height:auto;margin:6px 0}.profile-img.avatar{width:96px;border-radius:50%}.profile-img.header{max-height:120px;width:auto}

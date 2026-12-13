@@ -67,6 +67,10 @@ The signing keys are created on first use and stored in the database. They are y
 ## Tests and checks
 
 ```sh
-npm test            # all tests go through the HTTP seam (tests/harness)
+npm test            # API tests: the HTTP seam, with fake fediverse and SMTP servers (tests/*.test.ts)
+npm run test:ui     # UI tests: a real browser (Playwright, Chromium) clicking through the screens (tests/ui)
+npm run test:all    # typecheck, then both
 npm run typecheck
 ```
+
+The first time, install the browser for the UI tests: `npx playwright install chromium`. Every feature is covered by both kinds of test, written test-first (see `AGENTS.md`).

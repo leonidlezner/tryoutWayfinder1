@@ -110,6 +110,8 @@ ${r.status === "held" && r.holdReason ? `<p class="reason">${h(r.holdReason)}</p
     const careful = carefulMode(db);
     const peek = c.req.query("peek") !== undefined;
     const session = c.get("session");
+    // Opening the inbox reads it, so the badge on this very page already shows it as read.
+    if (!peek) session.unread = 0;
 
     const response = wantsJson(c)
       ? c.json({

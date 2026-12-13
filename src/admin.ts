@@ -457,7 +457,9 @@ The link works once. If you did not ask for this, ignore this email: your passwo
   });
 
   const resetResponse = (c: Context, body: string, status: 200 | 400 | 410 = 200) => {
-    c.header("Referrer-Policy", "no-referrer");
+    // The link carries a secret, so nothing may be revealed to other sites. "no-referrer" would be stricter but makes
+    // browsers send "Origin: null" on the form post, which the same-origin check rightly refuses.
+    c.header("Referrer-Policy", "same-origin");
     return c.html(body, status);
   };
 

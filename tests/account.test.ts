@@ -82,7 +82,7 @@ describe("forgotten password", () => {
     const link = await freshReset();
     const form = await anon().get(link);
     expect(form.status).toBe(200);
-    expect(form.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(form.headers.get("referrer-policy")).toBe("same-origin");
     expect(form.headers.get("cache-control")).toContain("no-store");
     const b = anon();
     const res = await b.post(link, { password: NEW_PASSWORD, confirm: NEW_PASSWORD });

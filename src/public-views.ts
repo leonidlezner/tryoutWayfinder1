@@ -179,7 +179,7 @@ export function profilePage(chrome: Chrome, profile: ProfileView, actorUrl: stri
     .join("");
   const body = `<article class="profile">
 ${profile.headerUrl ? `<img class="banner" src="${h(profile.headerUrl)}" alt="" width="1500" height="500">` : ""}
-<div class="who">${profile.avatarUrl ? `<img class="avatar" src="${h(profile.avatarUrl)}" alt="" width="96" height="96">` : ""}
+<div class="identity">${profile.avatarUrl ? `<img class="avatar" src="${h(profile.avatarUrl)}" alt="" width="96" height="96">` : ""}
 <div><h1>${h(profile.displayName)}</h1><p class="handle-line">${h(profile.handle)}</p></div></div>
 ${profile.bioHtml ? `<div class="bio">${profile.bioHtml}</div>` : ""}
 ${links ? `<ul class="links">${links}</ul>` : ""}
@@ -215,9 +215,9 @@ h2{font-size:16px;margin:0 0 8px}
 .top .handle{margin-left:auto;color:#555;text-decoration:none;font-size:14px}
 .profile{max-width:720px;margin:0 auto}
 .banner{display:block;width:100%;height:auto;border-radius:6px}
-.who{display:flex;gap:16px;align-items:center;margin:16px 0}
+.identity{display:flex;gap:16px;align-items:center;margin:16px 0}
 .avatar{border-radius:50%;object-fit:cover;width:96px;height:96px}
-.who h1{margin:0}.handle-line{margin:2px 0 0;color:#666}
+.identity h1{margin:0}.handle-line{margin:2px 0 0;color:#666}
 .bio{overflow-wrap:anywhere}.bio p{margin:0 0 8px}
 .links{list-style:none;padding:0}.links li{margin:4px 0}.links .label{color:#777;margin-right:6px}
 .verified{color:#1a7f37;font-size:13px}
