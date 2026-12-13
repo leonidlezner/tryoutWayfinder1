@@ -28,6 +28,7 @@ import { deletePost, getPostByPhoto, normalizePostInput, savePost, validatePostI
 import { listFollowers } from "./followers.js";
 import { registerModeration } from "./admin-moderation.js";
 import { unreadCount } from "./moderation.js";
+import { getNotifySettings, isFailing, saveNotifySettings } from "./notifications.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import {
   getProfile,
@@ -108,14 +109,27 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
 
   admin.get("/admin/static/admin.css", (c) => c.body(ADMIN_CSS, 200, { "Content-Type": "text/css; charset=utf-8" }));
 
-  const loginOptions = (notice?: string) => ({ resetAvailable: ctx.mailer !== null, notice });
+  /** Only addresses inside the admin are ever followed after signing in. */
+  const safeNext = (value: unknown): string | undefined =>
+    typeof value === "string" && /^\/admin(\/|\?|$)/.test(value) && !value.includes("//") ? value : undefined;
+
+  const loginOptions = (notice?: string, next?: string) => ({ resetAvailable: ctx.mailer !== null, notice, next });
 
   admin.get("/admin/login", (c) =>
-    c.html(loginPage(undefined, loginOptions(c.req.query("reset") !== undefined ? "Your password was changed. Sign in with the new one." : undefined))),
+    c.html(
+      loginPage(
+        undefined,
+        loginOptions(
+          c.req.query("reset") !== undefined ? "Your password was changed. Sign in with the new one." : undefined,
+          safeNext(c.req.query("next")),
+        ),
+      ),
+    ),
   );
 
   admin.post("/admin/login", async (c) => {
     const form = await c.req.parseBody();
+    const next = safeNext(form.next);
     const username = typeof form.username === "string" ? form.username.trim() : "";
     const password = typeof form.password === "string" ? form.password : "";
     const ip = clientIp(c);
@@ -124,14 +138,14 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     const wait = retryAfter(db, keys, now());
     if (wait > 0) {
       c.header("Retry-After", String(wait));
-      return c.html(loginPage("Too many attempts. Please wait and try again.", loginOptions()), 429);
+      return c.html(loginPage("Too many attempts. Please wait and try again.", loginOptions(undefined, next)), 429);
     }
 
     const owner = getOwner(db);
     const matches = await verifyPassword(password, owner?.passwordHash ?? (await dummyHash));
     if (!owner || !matches || owner.username.toLowerCase() !== username.toLowerCase()) {
       recordFailure(db, keys, now());
-      return c.html(loginPage(GENERIC_LOGIN_ERROR, loginOptions()), 401);
+      return c.html(loginPage(GENERIC_LOGIN_ERROR, loginOptions(undefined, next)), 401);
     }
 
     clearFailures(db, keys);
@@ -146,7 +160,7 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
       path: "/",
       maxAge: SESSION_TTL_MS / 1000,
     });
-    return c.redirect("/admin", 302);
+    return c.redirect(next ?? "/admin", 302);
   });
 
   const requireSession: MiddlewareHandler<Env> = async (c, next) => {
@@ -154,9 +168,12 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     const session = token ? findSession(db, token, now()) : null;
     if (!session) {
       if (token) deleteCookie(c, cookieName, { path: "/", secure: ctx.cookieSecure });
-      return c.req.method === "GET" || c.req.method === "HEAD"
-        ? c.redirect("/admin/login", 302)
-        : c.text("Not signed in.", 403);
+      if (c.req.method === "GET" || c.req.method === "HEAD") {
+        const url = new URL(c.req.url);
+        const wanted = `${url.pathname}${url.search}`;
+        return c.redirect(wanted === "/admin" ? "/admin/login" : `/admin/login?next=${encodeURIComponent(wanted)}`, 302);
+      }
+      return c.text("Not signed in.", 403);
     }
     if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
       const form = await c.req.parseBody({ all: true });
@@ -164,6 +181,7 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
       if (!csrfValid(session.csrfToken, given)) return c.text("Invalid CSRF token.", 403);
     }
     session.unread = unreadCount(db);
+    session.notifyFailing = isFailing(db);
     c.set("session", session);
     await next();
   };
@@ -420,8 +438,6 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
   admin.get("/admin/albums", (c) => shell("Albums", "albums", "<h1>Albums</h1><p class=\"muted\">No albums yet.</p>")(c));
 
   // ---- Forgotten password ----------------------------------------------------------------------
-  const safeNext = (value: unknown) =>
-    typeof value === "string" && /^\/admin(\/|\?|$)/.test(value) && !value.includes("//") ? value : "/admin";
 
   admin.get("/admin/forgot", (c) => c.html(forgotPage(ctx.mailer !== null, false)));
 
@@ -502,11 +518,11 @@ The link works once. If you did not ask for this, ignore this email: your passwo
     return "wrong";
   }
 
-  admin.get("/admin/reauth", (c) => c.html(reauthPage(c.get("session"), safeNext(c.req.query("next")))));
+  admin.get("/admin/reauth", (c) => c.html(reauthPage(c.get("session"), safeNext(c.req.query("next")) ?? "/admin")));
 
   admin.post("/admin/reauth", async (c) => {
     const form = await c.req.parseBody();
-    const next = safeNext(form.next);
+    const next = safeNext(form.next) ?? "/admin";
     const session = c.get("session");
     const result = await passwordMatches(typeof form.password === "string" ? form.password : "");
     if (result === "ok") {
@@ -520,10 +536,32 @@ The link works once. If you did not ask for this, ignore this email: your passwo
   });
 
   // ---- Account settings ------------------------------------------------------------------------
+  const accountView = () => ({
+    email: getOwner(db)!.email,
+    emailConfigured: ctx.mailer !== null,
+    notifications: getNotifySettings(db),
+  });
   const accountHtml = (c: Context<Env>, notices: string[] = [], errors: string[] = [], status: 200 | 400 | 403 | 429 = 200) =>
-    c.html(adminLayout("Account", "account", c.get("session"), accountPage(c.get("session"), getOwner(db)!.email, notices, errors)), status);
+    c.html(adminLayout("Account", "account", c.get("session"), accountPage(c.get("session"), accountView(), notices, errors)), status);
 
-  admin.get("/admin/account", (c) => accountHtml(c));
+  admin.get("/admin/account", (c) => {
+    if (wantsJson(c)) {
+      const view = accountView();
+      return c.json({ ...view, failing: ctx.mailer !== null && isFailing(db) });
+    }
+    return accountHtml(c, c.req.query("saved") === "notifications" ? ["Notification settings saved."] : []);
+  });
+
+  admin.post("/admin/account/notifications", async (c) => {
+    const form = await c.req.parseBody({ all: true });
+    const on = (name: string) => form[name] !== undefined;
+    saveNotifySettings(
+      db,
+      { enabled: on("enabled"), followers: on("followers"), replies: on("replies"), mentions: on("mentions"), held: on("held") },
+      now(),
+    );
+    return c.redirect("/admin/account?saved=notifications", 302);
+  });
 
   admin.post("/admin/account/password", async (c) => {
     const form = await c.req.parseBody();

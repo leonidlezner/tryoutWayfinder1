@@ -7,6 +7,14 @@ export type { TestSite };
 type SiteOptions = Parameters<typeof startTestSite>[0];
 
 /** One fresh site (own database, fake SMTP, fake remote) per spec file, with the owner already created. */
+/** A second, short-lived site with its own owner, for the one test that needs a different setup. */
+export async function startTestSiteFor(options: SiteOptions): Promise<TestSite> {
+  const site = await startTestSite(options);
+  const created = createOwner(site);
+  if (created.status !== 0) throw new Error(created.stderr);
+  return site;
+}
+
 export function withSite(options: SiteOptions = {}): { site: TestSite } {
   const holder = {} as { site: TestSite };
   test.beforeAll(async () => {

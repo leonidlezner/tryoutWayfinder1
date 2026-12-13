@@ -9,6 +9,8 @@ const SLIDE_AFTER_MS = 60 * 1000;
 export interface Session {
   /** Filled in per request so every admin page can show the inbox badge. */
   unread?: number;
+  /** Filled in per request: notification emails keep failing, so every admin page shows a banner. */
+  notifyFailing?: boolean;
   id: string;
   csrfToken: string;
   createdAt: number;

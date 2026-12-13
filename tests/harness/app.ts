@@ -81,6 +81,7 @@ export async function startTestSite(
         maxRequestBytes: overrides.maxRequestBytes,
         allowPrivateNetworks: overrides.allowPrivateNetworks ?? true,
         queuePollMs: 40,
+        notifierPollMs: 30,
       },
     );
   let app: RunningApp = await launch();

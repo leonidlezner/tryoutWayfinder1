@@ -11,13 +11,24 @@ export interface FakeSmtp {
   host: string;
   port: number;
   messages: CapturedMail[];
+  /** How many connections the site has opened: one per delivery attempt. */
+  attempts: number;
+  /** While true the server turns every connection away, like a mail server that is down. */
+  failing: boolean;
   close(): Promise<void>;
 }
 
 export async function startFakeSmtp(): Promise<FakeSmtp> {
   const messages: CapturedMail[] = [];
   const sockets = new Set<Socket>();
+  const state = { attempts: 0, failing: false };
   const server: Server = createServer((socket) => {
+    state.attempts++;
+    if (state.failing) {
+      socket.write("421 service not available\r\n");
+      socket.end();
+      return;
+    }
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     let buffer = "";
@@ -66,6 +77,15 @@ export async function startFakeSmtp(): Promise<FakeSmtp> {
     host: "127.0.0.1",
     port,
     messages,
+    get attempts() {
+      return state.attempts;
+    },
+    get failing() {
+      return state.failing;
+    },
+    set failing(value: boolean) {
+      state.failing = value;
+    },
     close: () =>
       new Promise<void>((resolve) => {
         for (const s of sockets) s.destroy();

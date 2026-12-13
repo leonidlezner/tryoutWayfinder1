@@ -23,6 +23,8 @@ export interface LoginOptions {
   /** Show the "Forgot password?" link: only when the site can send email. */
   resetAvailable?: boolean;
   notice?: string;
+  /** Where to go after signing in, already checked to be inside the admin. */
+  next?: string;
 }
 
 export function loginPage(error?: string, opts: LoginOptions = {}): string {
@@ -31,6 +33,7 @@ export function loginPage(error?: string, opts: LoginOptions = {}): string {
 ${opts.notice ? `<p class="notice" role="status">${h(opts.notice)}</p>` : ""}
 ${error ? `<p class="error" role="alert">${h(error)}</p>` : ""}
 <form method="post" action="/admin/login">
+${opts.next ? `<input type="hidden" name="next" value="${h(opts.next)}">` : ""}
 <label>Username <input name="username" autocomplete="username" required autofocus></label>
 <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
 <button type="submit">Sign in</button>
@@ -97,11 +100,30 @@ ${error ? `<p class="error" role="alert">${h(error)}</p>` : ""}
   );
 }
 
-export function accountPage(session: Session, email: string, notices: string[] = [], errors: string[] = []): string {
+export interface AccountView {
+  email: string;
+  emailConfigured: boolean;
+  notifications: { enabled: boolean; followers: boolean; replies: boolean; mentions: boolean; held: boolean };
+}
+
+export function accountPage(session: Session, view: AccountView, notices: string[] = [], errors: string[] = []): string {
   const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
+  const n = view.notifications;
+  const box = (name: string, label: string, on: boolean) =>
+    `<label class="inline"><input type="checkbox" name="${name}"${on ? " checked" : ""}> ${label}</label>`;
   return `<h1>Account</h1>
-${notices.map((n) => `<p class="notice" role="status">${h(n)}</p>`).join("")}
+${notices.map((m) => `<p class="notice" role="status">${h(m)}</p>`).join("")}
 ${errors.length ? `<ul class="error" role="alert">${errors.map((e) => `<li>${h(e)}</li>`).join("")}</ul>` : ""}
+<form method="post" action="/admin/account/notifications" class="composer"><h2>Email notifications</h2>${csrf}
+${view.emailConfigured ? "" : '<p class="muted">This site is not set up to send email, so these settings have no effect until it is. See the README for the SMTP settings.</p>'}
+<p class="muted">You get at most one email an hour, listing only how many new things there are and a link to your inbox, never what anyone said.</p>
+${box("enabled", "Email me about new activity", n.enabled)}
+<fieldset><legend>What to email me about</legend>
+${box("mentions", "Mentions", n.mentions)}
+${box("held", "Replies waiting for my approval", n.held)}
+${box("replies", "Replies to my photos", n.replies)}
+${box("followers", "New followers", n.followers)}</fieldset>
+<button type="submit" class="primary">Save notification settings</button></form>
 <form method="post" action="/admin/account/password" class="composer"><h2>Change password</h2>${csrf}
 <label>Current password <input type="password" name="current_password" autocomplete="current-password" required></label>
 <label>New password <input type="password" name="password" autocomplete="new-password" minlength="12" required></label>
@@ -109,7 +131,7 @@ ${errors.length ? `<ul class="error" role="alert">${errors.map((e) => `<li>${h(e
 <p class="muted">You stay signed in here; every other session is signed out.</p>
 <button type="submit" class="primary">Change password</button></form>
 <form method="post" action="/admin/account/email" class="composer"><h2>Email address</h2>${csrf}
-<p class="muted">Password reset links are sent here. Currently <strong>${h(email)}</strong>.</p>
+<p class="muted">Password reset links and notifications are sent here. Currently <strong>${h(view.email)}</strong>.</p>
 <label>New email address <input type="email" name="email" autocomplete="email" required></label>
 <label>Current password <input type="password" name="current_password" autocomplete="current-password" required></label>
 <button type="submit" class="primary">Change email address</button></form>
@@ -137,7 +159,11 @@ export function adminLayout(
 <a href="/admin/profile"${active === "profile" ? ' aria-current="page"' : ""}>Profile</a>
 <a href="/admin/sessions"${active === "sessions" ? ' aria-current="page"' : ""}>Sessions</a>
 <form method="post" action="/admin/logout">${csrf}<button type="submit">Sign out</button></form></div>
-</header><main>${body}</main></body></html>`;
+</header>${
+    session.notifyFailing
+      ? `<div class="banner" role="alert"><strong>Notification emails are failing.</strong> Your inbox still has everything. <a href="/admin/account">Check the settings</a></div>`
+      : ""
+  }<main>${body}</main></body></html>`;
 }
 
 export function sessionsPage(sessions: Session[], current: Session): string {
@@ -181,6 +207,7 @@ fieldset{border:1px solid #ddd;border-radius:4px;margin:12px 0}
 .composer{max-width:640px}button.primary,.danger-button{background:#222;color:#fff;border-color:#222}
 .danger-button{background:#a00;border-color:#a00}form.danger{margin-top:20px}td.actions a{margin-right:8px}
 .muted{color:#777}
+.banner{background:#fdecec;border-bottom:1px solid #f1b5b5;color:#7a1f1f;padding:10px 24px}
 .mod-reply{border:1px solid #e5e5e5;border-radius:6px;padding:10px 12px;margin:10px 0}
 .mod-reply header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .mod-reply .text{white-space:pre-line;overflow-wrap:anywhere;margin:6px 0}.reason{color:#a60;margin:4px 0}
@@ -191,7 +218,7 @@ fieldset{border:1px solid #ddd;border-radius:4px;margin:12px 0}
 .badge{display:inline-block;background:#c33;color:#fff;border-radius:9px;padding:0 6px;font-size:11px;line-height:17px;font-weight:600;vertical-align:middle}
 form.composer + form{margin-top:16px}
 @media (max-width:700px){
-body > header{padding:10px 12px}main{padding:12px 12px 60px}
+body > header{padding:10px 12px}main{padding:12px 12px 60px}.banner{padding:10px 12px}
 .account{flex-wrap:wrap;gap:6px 0}table{display:block;overflow-x:auto}
 .link-row{grid-template-columns:1fr}.mod-reply header{gap:4px 8px}
 }

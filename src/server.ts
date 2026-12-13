@@ -8,6 +8,7 @@ import { openDatabase } from "./db.js";
 import { SerialQueue } from "./jobs.js";
 import { createSiteFederation } from "./federation.js";
 import { createMailer } from "./mailer.js";
+import { createNotifier } from "./notifier.js";
 import { createPhotoService } from "./photos.js";
 import { createPublisher } from "./publisher.js";
 import { LocalMediaStore } from "./storage.js";
@@ -25,6 +26,8 @@ export async function startApp(
     maxRequestBytes?: number;
     allowPrivateNetworks?: boolean;
     queuePollMs?: number;
+    /** How often to check whether an email is due, in milliseconds. */
+    notifierPollMs?: number;
   } = {},
 ): Promise<RunningApp> {
   const db = openDatabase(config.dataDir);
@@ -52,6 +55,10 @@ export async function startApp(
   await photos.recover();
   const deliveryAbort = new AbortController();
   const delivery = federation.startQueue(undefined, { signal: deliveryAbort.signal }).catch(() => undefined);
+  const notifier = mailer
+    ? createNotifier({ db, mailer, hostname: config.hostname, origin: config.publicOrigin, now })
+    : null;
+  notifier?.start(deps.notifierPollMs ?? 30_000);
   const app = createApp({
     hostname: config.hostname,
     origin: config.publicOrigin,
@@ -75,6 +82,7 @@ export async function startApp(
   return {
     port,
     stop: async () => {
+      await notifier?.stop();
       await queue.idle();
       deliveryAbort.abort();
       await delivery;

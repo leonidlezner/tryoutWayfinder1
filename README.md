@@ -74,3 +74,7 @@ npm run typecheck
 ```
 
 The first time, install the browser for the UI tests: `npx playwright install chromium`. Every feature is covered by both kinds of test, written test-first (see `AGENTS.md`).
+
+## Email notifications
+
+The admin Inbox is the source of truth; email is only a nudge. With SMTP configured, the site sends at most one email an hour, only when something is new, after a five-minute settle time so a burst goes out together. Defaults: held replies and mentions on; new followers and ordinary replies off. Change this under Account, which also has a master switch. Emails contain only counts and a link to `/admin/inbox` (sign-in required), never reply text or remote handles. A failed send is retried after 1, 5 and 15 minutes; after that, every admin page shows "Notification emails are failing" and sending continues hourly. The inbox is never affected.
