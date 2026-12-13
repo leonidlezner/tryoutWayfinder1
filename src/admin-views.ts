@@ -19,20 +19,106 @@ const head = (title: string) => `<!doctype html><html lang="en"><head><meta char
 <title>${h(title)}</title>
 <link rel="stylesheet" href="/admin/static/admin.css"></head>`;
 
-export function loginPage(error?: string): string {
+export interface LoginOptions {
+  /** Show the "Forgot password?" link: only when the site can send email. */
+  resetAvailable?: boolean;
+  notice?: string;
+}
+
+export function loginPage(error?: string, opts: LoginOptions = {}): string {
   return `${head("Sign in")}<body class="login"><main>
 <h1>Sign in</h1>
+${opts.notice ? `<p class="notice" role="status">${h(opts.notice)}</p>` : ""}
 ${error ? `<p class="error" role="alert">${h(error)}</p>` : ""}
 <form method="post" action="/admin/login">
 <label>Username <input name="username" autocomplete="username" required autofocus></label>
 <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
 <button type="submit">Sign in</button>
-</form></main></body></html>`;
+</form>
+${opts.resetAvailable ? '<p><a href="/admin/forgot">Forgot password?</a></p>' : ""}</main></body></html>`;
+}
+
+/** A small stand-alone page in the style of the login page, for the steps taken before or outside a session. */
+const cardPage = (title: string, body: string) =>
+  `${head(title)}<body class="login"><main><h1>${h(title)}</h1>${body}</main></body></html>`;
+
+export function forgotPage(resetAvailable: boolean, sent: boolean): string {
+  if (!resetAvailable) {
+    return cardPage(
+      "Reset password",
+      `<p>This site is not set up to send email, so the password cannot be reset by email.</p>
+<p>If you have lost it, run <code>changepassword</code> on the server (for example <code>docker compose exec app node dist/cli.js changepassword</code>).</p>
+<p><a href="/admin/login">Back to sign in</a></p>`,
+    );
+  }
+  if (sent) {
+    return cardPage(
+      "Check your email",
+      `<p>If that address belongs to the owner of this site, a link to choose a new password is on its way. It works once and for one hour.</p>
+<p><a href="/admin/login">Back to sign in</a></p>`,
+    );
+  }
+  return cardPage(
+    "Reset password",
+    `<form method="post" action="/admin/forgot">
+<label>Email address of the owner <input name="email" type="email" autocomplete="email" required autofocus></label>
+<button type="submit">Send reset link</button></form>
+<p><a href="/admin/login">Back to sign in</a></p>`,
+  );
+}
+
+export function resetPage(token: string, errors: string[] = []): string {
+  return cardPage(
+    "Choose a new password",
+    `${errors.length ? `<ul class="error" role="alert">${errors.map((e) => `<li>${h(e)}</li>`).join("")}</ul>` : ""}
+<form method="post" action="/admin/reset/${h(token)}">
+<label>New password <input name="password" type="password" autocomplete="new-password" minlength="12" required autofocus></label>
+<label>New password again <input name="confirm" type="password" autocomplete="new-password" minlength="12" required></label>
+<p class="muted">At least 12 characters. Everyone signed in will be signed out.</p>
+<button type="submit">Change password</button></form>`,
+  );
+}
+
+export const linkExpiredPage = (): string =>
+  cardPage(
+    "Link expired",
+    `<p>This reset link has already been used, has expired, or is not valid.</p><p><a href="/admin/forgot">Ask for a new one</a> · <a href="/admin/login">Sign in</a></p>`,
+  );
+
+export function reauthPage(session: Session, next: string, error?: string): string {
+  return cardPage(
+    "Confirm your password",
+    `<p class="muted">This is a sensitive action, so please type your password again.</p>
+${error ? `<p class="error" role="alert">${h(error)}</p>` : ""}
+<form method="post" action="/admin/reauth"><input type="hidden" name="_csrf" value="${h(session.csrfToken)}"><input type="hidden" name="next" value="${h(next)}">
+<label>Password <input name="password" type="password" autocomplete="current-password" required autofocus></label>
+<button type="submit">Continue</button></form>
+<p><a href="/admin">Cancel</a></p>`,
+  );
+}
+
+export function accountPage(session: Session, email: string, notices: string[] = [], errors: string[] = []): string {
+  const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
+  return `<h1>Account</h1>
+${notices.map((n) => `<p class="notice" role="status">${h(n)}</p>`).join("")}
+${errors.length ? `<ul class="error" role="alert">${errors.map((e) => `<li>${h(e)}</li>`).join("")}</ul>` : ""}
+<form method="post" action="/admin/account/password" class="composer"><h2>Change password</h2>${csrf}
+<label>Current password <input type="password" name="current_password" autocomplete="current-password" required></label>
+<label>New password <input type="password" name="password" autocomplete="new-password" minlength="12" required></label>
+<label>New password again <input type="password" name="confirm" autocomplete="new-password" minlength="12" required></label>
+<p class="muted">You stay signed in here; every other session is signed out.</p>
+<button type="submit" class="primary">Change password</button></form>
+<form method="post" action="/admin/account/email" class="composer"><h2>Email address</h2>${csrf}
+<p class="muted">Password reset links are sent here. Currently <strong>${h(email)}</strong>.</p>
+<label>New email address <input type="email" name="email" autocomplete="email" required></label>
+<label>Current password <input type="password" name="current_password" autocomplete="current-password" required></label>
+<button type="submit" class="primary">Change email address</button></form>
+<p><a href="/admin/sessions">Manage sessions</a></p>`;
 }
 
 export function adminLayout(
   title: string,
-  active: Tab | "sessions" | "profile" | "followers",
+  active: Tab | "sessions" | "profile" | "followers" | "account",
   session: Session,
   body: string,
 ): string {
@@ -46,7 +132,8 @@ export function adminLayout(
         }</a>`,
     )
     .join("")}</nav>
-<div class="account"><a href="/admin/followers"${active === "followers" ? ' aria-current="page"' : ""}>Followers</a>
+<div class="account"><a href="/admin/account"${active === "account" ? ' aria-current="page"' : ""}>Account</a>
+<a href="/admin/followers"${active === "followers" ? ' aria-current="page"' : ""}>Followers</a>
 <a href="/admin/profile"${active === "profile" ? ' aria-current="page"' : ""}>Profile</a>
 <a href="/admin/sessions"${active === "sessions" ? ' aria-current="page"' : ""}>Sessions</a>
 <form method="post" action="/admin/logout">${csrf}<button type="submit">Sign out</button></form></div>

@@ -9,7 +9,7 @@ npm install
 SITE_HOSTNAME=photos.localhost npm run dev   # http://localhost:3000
 ```
 
-Configuration (environment): `SITE_HOSTNAME` (required), `DATA_DIR` (default `./data`), `PORT` (default 3000), `HOST` (default `0.0.0.0`), `COOKIE_SECURE` (default `true`; set `false` only to sign in over plain HTTP locally), `TRUST_PROXY` (default `false`; `true` behind Caddy so client IPs come from `X-Forwarded-For`), `PUBLIC_ORIGIN` (default `https://$SITE_HOSTNAME`; the origin every ActivityPub URL is built from). All state lives in `DATA_DIR/app.sqlite`.
+Configuration (environment): `SITE_HOSTNAME` (required), `DATA_DIR` (default `./data`), `PORT` (default 3000), `HOST` (default `0.0.0.0`), `COOKIE_SECURE` (default `true`; set `false` only to sign in over plain HTTP locally), `TRUST_PROXY` (default `false`; `true` behind Caddy so client IPs come from `X-Forwarded-For`), `PUBLIC_ORIGIN` (default `https://$SITE_HOSTNAME`; the origin every ActivityPub URL is built from). Outgoing email is optional and only used for password reset: `SMTP_HOST` (setting it turns email on), `SMTP_PORT` (default 587), `SMTP_SECURE` (`starttls` default, `tls`, or `none` for local testing), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (default `no-reply@$SITE_HOSTNAME`). Without SMTP the site starts normally and logs a warning. All state lives in `DATA_DIR/app.sqlite`.
 
 ## Create the owner
 
@@ -21,6 +21,15 @@ SITE_HOSTNAME=photos.localhost npx tsx src/cli.ts createowner
 ```
 
 Then sign in at `/admin`. Passwords need 12+ characters and must not be common.
+
+If you forget the password: with email configured, use **Forgot password?** on the sign-in page (the link works once, for one hour, and signs everyone out). Otherwise, on the server:
+
+```sh
+npx tsx src/cli.ts changepassword        # or: docker compose exec app node dist/cli.js changepassword
+npx tsx src/cli.ts revoke-sessions       # sign every session out, leaving the password alone
+```
+
+Sensitive actions (blocking a domain, and later moving or retiring the account) ask for your password again unless you confirmed it in the last 5 minutes; signing in counts. You can change your password and email address under **Account** in the admin.
 
 ## Run with Docker Compose
 

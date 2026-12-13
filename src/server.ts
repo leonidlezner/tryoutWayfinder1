@@ -7,6 +7,7 @@ import { loadConfig, type Config } from "./config.js";
 import { openDatabase } from "./db.js";
 import { SerialQueue } from "./jobs.js";
 import { createSiteFederation } from "./federation.js";
+import { createMailer } from "./mailer.js";
 import { createPhotoService } from "./photos.js";
 import { createPublisher } from "./publisher.js";
 import { LocalMediaStore } from "./storage.js";
@@ -40,6 +41,13 @@ export async function startApp(
   });
   const federation = site.federation;
   const publisher = createPublisher({ db, site, origin: config.publicOrigin });
+  const mailer = createMailer(config.smtp);
+  if (!mailer) {
+    console.warn(
+      "SMTP is not configured (set SMTP_HOST, SMTP_FROM and friends): password reset by email is unavailable. " +
+        "If you lose your password, run the `changepassword` command on the server.",
+    );
+  }
   const photos = createPhotoService({ db, store, queue, now, publisher });
   await photos.recover();
   const deliveryAbort = new AbortController();
@@ -51,6 +59,7 @@ export async function startApp(
     allowPrivateNetworks: allowPrivate,
     federation,
     publisher,
+    mailer,
     db,
     now,
     cookieSecure: config.cookieSecure,

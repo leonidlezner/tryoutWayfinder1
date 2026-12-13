@@ -28,12 +28,10 @@ import {
   type BlockKind,
 } from "./moderation.js";
 import { getOwner } from "./owner.js";
-import { verifyPassword } from "./password.js";
 import { getProfile } from "./profile.js";
 import { getPost } from "./posts-lookup.js";
 import { recordTombstone } from "./posts.js";
 import type { Session } from "./sessions.js";
-import { clearFailures, recordFailure, retryAfter } from "./throttle.js";
 
 type Env = { Variables: { session: Session } };
 
@@ -43,7 +41,13 @@ function safeReturn(value: unknown, fallback: string): string {
   return typeof value === "string" && /^\/admin(\/|$)/.test(value) && !value.includes("//") ? value : fallback;
 }
 
-export function registerModeration(admin: Hono<Env>, ctx: AppContext, wantsJson: (c: Context) => boolean): void {
+export function registerModeration(
+  admin: Hono<Env>,
+  ctx: AppContext,
+  wantsJson: (c: Context) => boolean,
+  /** Returns a redirect to the password prompt when the owner has not confirmed their password lately, else null. */
+  requireFresh: (c: Context<Env>, next: string) => Response | null,
+): void {
   const { db, now } = ctx;
   const ourActor = () => `${ctx.origin}/users/${getOwner(db)!.fediverseName}`;
   const text = (v: unknown) => (typeof v === "string" ? v : "");
@@ -74,7 +78,7 @@ export function registerModeration(admin: Hono<Env>, ctx: AppContext, wantsJson:
       : `${r.status !== "visible" ? action("approve", r.status === "held" ? "Approve" : "Show again") : ""}
 ${r.status !== "hidden" ? action("hide", "Hide") : ""}${action("delete", "Delete")}
 <form method="post" action="/admin/blocks/account" class="inline-form">${hidden(`<input type="hidden" name="actor_id" value="${h(r.actorId)}">`)}<button type="submit">Block account</button></form>
-<form method="post" action="/admin/blocks/domain" class="inline-form block-domain">${hidden(`<input type="hidden" name="domain" value="${h(host)}"><input type="password" name="current_password" placeholder="Your password" autocomplete="current-password" required aria-label="Your password">`)}<button type="submit">Block ${h(host)}</button></form>`;
+<form method="post" action="/admin/blocks/domain" class="inline-form">${hidden(`<input type="hidden" name="domain" value="${h(host)}">`)}<button type="submit">Block ${h(host)}</button></form>`;
     const replyForm =
       !own && r.status === "visible"
         ? `<form method="post" action="/admin/replies/reply" class="reply-form">${hidden("")}<label>Reply as ${h(ownHandle())}<textarea name="text" rows="2" maxlength="${MAX_OWNER_REPLY}" required></textarea></label><button type="submit">Send reply</button></form>`
@@ -239,20 +243,6 @@ ${all.length ? all.map((r) => replyRow(r, session, "/admin/replies")).join("") :
 
   // ---- blocks ---------------------------------------------------------------------------------
 
-  /** A domain block is a big hammer, so the owner proves it is them: the password is checked every time. */
-  async function passwordOk(form: Record<string, unknown>): Promise<{ ok: true } | { ok: false; status: 403 | 429 }> {
-    const keys = ["reauth:owner"];
-    if (retryAfter(db, keys, now()) > 0) return { ok: false, status: 429 };
-    const given = text(form.current_password);
-    const owner = getOwner(db);
-    if (!owner || !given || !(await verifyPassword(given, owner.passwordHash))) {
-      recordFailure(db, keys, now());
-      return { ok: false, status: 403 };
-    }
-    clearFailures(db, keys);
-    return { ok: true };
-  }
-
   admin.get("/admin/blocks", (c) => {
     const blocks = listBlocks(db);
     if (wantsJson(c)) return c.json({ blocks: blocks.map((b) => ({ kind: b.kind, value: b.value })) });
@@ -272,8 +262,8 @@ ${all.length ? all.map((r) => replyRow(r, session, "/admin/replies")).join("") :
 <p class="muted">Blocked accounts cannot follow you, like, boost or reply, and nothing is sent to them. A blocked domain covers every account on that server and its subdomains.</p>
 ${blocks.length ? `<table><thead><tr><th>Type</th><th>Blocked</th><th>Since</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">Nothing is blocked.</p>'}
 <form method="post" action="/admin/blocks/domain" class="composer">${csrf(session)}<h2>Block a domain</h2>
-<label>Domain <input name="domain" placeholder="spam.example" required></label>
-<label>Your password <input type="password" name="current_password" autocomplete="current-password" required></label>
+<label>Domain <input name="domain" value="${h(c.req.query("domain") ?? "")}" placeholder="spam.example" required></label>
+<p class="muted">You will be asked for your password if you have not confirmed it in the last 5 minutes.</p>
 <button type="submit" class="danger-button">Block domain</button></form>`,
       ),
     );
@@ -294,10 +284,8 @@ ${blocks.length ? `<table><thead><tr><th>Type</th><th>Blocked</th><th>Since</th>
 
   admin.post("/admin/blocks/domain", async (c) => {
     const form = await c.req.parseBody({ all: true });
-    const check = await passwordOk(form);
-    if (!check.ok) {
-      return c.text(check.status === 429 ? "Too many attempts. Wait a little." : "Your password is needed to block a domain.", check.status);
-    }
+    const stale = requireFresh(c, `/admin/blocks?domain=${encodeURIComponent(text(form.domain))}`);
+    if (stale) return stale;
     const domain = normaliseDomain(text(form.domain));
     if (!domain) return c.text("That is not a domain name.", 400);
     if (domain === ctx.hostname.toLowerCase()) return c.text("You cannot block your own site.", 400);

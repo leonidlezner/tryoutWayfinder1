@@ -2,6 +2,7 @@ import { createInterface } from "node:readline/promises";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
 import {
+  changeOwnerPassword,
   createOwner,
   getOwner,
   OwnerError,
@@ -10,6 +11,7 @@ import {
   validateOwnerPassword,
   validateUsername,
 } from "./owner.js";
+import { revokeAllSessions } from "./sessions.js";
 
 function parseFlags(argv: string[]): Record<string, string> {
   const flags: Record<string, string> = {};
@@ -127,8 +129,58 @@ async function createOwnerCommand(argv: string[]): Promise<void> {
   }
 }
 
+async function changePasswordCommand(): Promise<void> {
+  const config = loadConfig();
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const db = openDatabase(config.dataDir);
+  try {
+    const owner = getOwner(db);
+    if (!owner) throw new OwnerError("There is no owner yet. Run createowner first.");
+    let password = process.env.OWNER_PASSWORD;
+    if (password) {
+      const problem = validateOwnerPassword(password, owner);
+      if (problem) throw new OwnerError(problem);
+    } else {
+      if (!interactive) throw new OwnerError("Set OWNER_PASSWORD when not running interactively.");
+      for (;;) {
+        const first = await readHidden("New password: ");
+        const problem = validateOwnerPassword(first, owner);
+        if (problem) {
+          console.error(problem);
+          continue;
+        }
+        const again = await readHidden("New password (again): ");
+        if (first !== again) {
+          console.error("Passwords do not match. Try again.");
+          continue;
+        }
+        password = first;
+        break;
+      }
+    }
+    await changeOwnerPassword(db, password, Date.now());
+    revokeAllSessions(db);
+    console.log("The password was changed and every session was signed out.");
+  } finally {
+    db.close();
+  }
+}
+
+async function revokeSessionsCommand(): Promise<void> {
+  const config = loadConfig();
+  const db = openDatabase(config.dataDir);
+  try {
+    revokeAllSessions(db);
+    console.log("Every session was signed out.");
+  } finally {
+    db.close();
+  }
+}
+
 const commands: Record<string, (argv: string[]) => Promise<void>> = {
   createowner: createOwnerCommand,
+  changepassword: () => changePasswordCommand(),
+  "revoke-sessions": () => revokeSessionsCommand(),
 };
 
 const [command, ...rest] = process.argv.slice(2);

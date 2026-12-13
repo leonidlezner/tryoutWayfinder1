@@ -185,6 +185,18 @@ const migrations: { version: number; sql: string }[] = [
       UNIQUE (kind, ref)
     ) STRICT;`,
   },
+  {
+    version: 9,
+    sql: `ALTER TABLE sessions ADD COLUMN reauth_at INTEGER;
+    UPDATE sessions SET reauth_at = created_at;
+    CREATE TABLE password_resets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      used_at INTEGER
+    ) STRICT;`,
+  },
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

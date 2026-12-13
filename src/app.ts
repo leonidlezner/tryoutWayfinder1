@@ -4,6 +4,7 @@ import { registerAdmin } from "./admin.js";
 import { schemaVersion } from "./db.js";
 import type { Federation } from "@fedify/fedify";
 import type { SerialQueue } from "./jobs.js";
+import type { Mailer } from "./mailer.js";
 import type { Publisher } from "./publisher.js";
 import { getOwner } from "./owner.js";
 import { findReply, reactionsFor, replyTree } from "./interactions.js";
@@ -47,6 +48,8 @@ export interface AppContext {
   allowPrivateNetworks: boolean;
   federation: Federation<void>;
   publisher: Publisher;
+  /** Null when no SMTP server is configured. */
+  mailer: Mailer | null;
 }
 
 const packageVersion = (createRequire(import.meta.url)("../package.json") as { version: string }).version;

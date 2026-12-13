@@ -229,16 +229,22 @@ describe("blocking", () => {
     await until(page, (h) => h.includes("BACK-AGAIN"));
   });
 
-  it("blocks a whole domain only with the owner's password, and applies it in both directions", async () => {
+  it("blocks a whole domain, after the owner confirms their password, and applies it in both directions", async () => {
     const host = new URL(newbie.origin).host;
     await newbie.follow(site);
     await newbie.waitFor((d) => d.activity.type === "Accept");
-    const wrong = await post_("/admin/blocks/domain", { domain: host, current_password: "not the password 123" }, "/admin/blocks");
-    expect(wrong.status).toBe(403);
-    expect((await post_("/admin/blocks/domain", { domain: host }, "/admin/blocks")).status).toBe(403);
-    expect((await blocks()).blocks).toHaveLength(0);
 
-    const ok = await post_("/admin/blocks/domain", { domain: host, current_password: OWNER.password }, "/admin/blocks");
+    // Five minutes after the password was last confirmed, a domain block needs it again.
+    site.clock.advance(6 * 60 * 1000);
+    const stale = await post_("/admin/blocks/domain", { domain: host }, "/admin/blocks");
+    expect(stale.status).toBe(303);
+    expect(stale.headers.get("location")).toMatch(/^\/admin\/reauth\?next=/);
+    expect((await blocks()).blocks).toHaveLength(0);
+    expect((await admin.reauth("not the password 12345")).status).toBe(403);
+    expect((await post_("/admin/blocks/domain", { domain: host }, "/admin/blocks")).status).toBe(303);
+    expect((await admin.reauth(OWNER.password)).status).toBe(302);
+
+    const ok = await post_("/admin/blocks/domain", { domain: host }, "/admin/blocks");
     expect(ok.status).toBe(302);
     expect((await blocks()).blocks).toContainEqual({ kind: "domain", value: host });
     expect((await admin.getJson<{ followers: { actorId: string }[] }>("/admin/followers")).followers.map((f) => f.actorId)).not.toContain(newbie.actorId);

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { hashPassword, passwordProblem } from "./password.js";
+import { invalidateResets } from "./resets.js";
 
 export interface Owner {
   username: string;
@@ -69,4 +70,33 @@ export async function createOwner(db: DatabaseSync, input: NewOwner, now: number
   db.prepare(
     "INSERT INTO owner (id, username, fediverse_name, email, password_hash, created_at) VALUES (1, ?, ?, ?, ?, ?)",
   ).run(input.username, input.fediverseName, input.email.toLowerCase(), passwordHash, now);
+}
+
+/** Sets a new password. Any reset link already sent stops working and a login lock-out is lifted. */
+export async function changeOwnerPassword(db: DatabaseSync, password: string, now: number): Promise<void> {
+  const owner = getOwner(db);
+  if (!owner) throw new OwnerError("There is no owner yet.");
+  const hash = await hashPassword(password);
+  db.exec("BEGIN");
+  try {
+    db.prepare("UPDATE owner SET password_hash = ? WHERE id = 1").run(hash);
+    invalidateResets(db, now);
+    db.prepare("DELETE FROM login_failures WHERE key IN (?, 'reauth:owner')").run(`user:${owner.username.toLowerCase()}`);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+export function changeOwnerEmail(db: DatabaseSync, email: string, now: number): void {
+  db.exec("BEGIN");
+  try {
+    db.prepare("UPDATE owner SET email = ? WHERE id = 1").run(email.toLowerCase());
+    invalidateResets(db, now); // links already sent went to the old address
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }

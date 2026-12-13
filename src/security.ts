@@ -15,7 +15,8 @@ export const ADMIN_CSP = [
 export const baseSecurityHeaders: MiddlewareHandler = async (c, next) => {
   await next();
   c.header("X-Content-Type-Options", "nosniff");
-  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  // A page may ask for something stricter (the password reset page sends none at all).
+  if (!c.res.headers.has("Referrer-Policy")) c.header("Referrer-Policy", "strict-origin-when-cross-origin");
 };
 
 /** Headers for the admin surface: strict CSP, never cached, never indexed. */

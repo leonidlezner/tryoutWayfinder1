@@ -11,12 +11,18 @@ import {
   deletePhotoPage,
   libraryPage,
   followersPage,
+  accountPage,
+  forgotPage,
+  linkExpiredPage,
   loginPage,
   profilePage,
+  reauthPage,
+  resetPage,
   sessionsPage,
   type Tab,
 } from "./admin-views.js";
-import { getOwner } from "./owner.js";
+import { changeOwnerEmail, changeOwnerPassword, getOwner, validateEmail, validateOwnerPassword } from "./owner.js";
+import { createReset, invalidateResets, resetIsValid } from "./resets.js";
 import { getPhoto, listPhotos, setTakenAt, type Photo } from "./photos.js";
 import { deletePost, getPostByPhoto, normalizePostInput, savePost, validatePostInput, type Post } from "./posts.js";
 import { listFollowers } from "./followers.js";
@@ -37,10 +43,13 @@ import {
 import { verifyRelMe } from "./verify-links.js";
 import { adminHeaders, isSameOrigin } from "./security.js";
 import {
+  confirmPassword,
   createSession,
   findSession,
+  isFresh,
   listSessions,
   revokeAllSessions,
+  revokeOtherSessions,
   revokeSession,
   SESSION_TTL_MS,
   type Session,
@@ -99,7 +108,11 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
 
   admin.get("/admin/static/admin.css", (c) => c.body(ADMIN_CSS, 200, { "Content-Type": "text/css; charset=utf-8" }));
 
-  admin.get("/admin/login", (c) => c.html(loginPage()));
+  const loginOptions = (notice?: string) => ({ resetAvailable: ctx.mailer !== null, notice });
+
+  admin.get("/admin/login", (c) =>
+    c.html(loginPage(undefined, loginOptions(c.req.query("reset") !== undefined ? "Your password was changed. Sign in with the new one." : undefined))),
+  );
 
   admin.post("/admin/login", async (c) => {
     const form = await c.req.parseBody();
@@ -111,14 +124,14 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     const wait = retryAfter(db, keys, now());
     if (wait > 0) {
       c.header("Retry-After", String(wait));
-      return c.html(loginPage("Too many attempts. Please wait and try again."), 429);
+      return c.html(loginPage("Too many attempts. Please wait and try again.", loginOptions()), 429);
     }
 
     const owner = getOwner(db);
     const matches = await verifyPassword(password, owner?.passwordHash ?? (await dummyHash));
     if (!owner || !matches || owner.username.toLowerCase() !== username.toLowerCase()) {
       recordFailure(db, keys, now());
-      return c.html(loginPage(GENERIC_LOGIN_ERROR), 401);
+      return c.html(loginPage(GENERIC_LOGIN_ERROR, loginOptions()), 401);
     }
 
     clearFailures(db, keys);
@@ -156,7 +169,10 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
   };
   admin.use("/admin", requireSession);
   admin.use("/admin/*", async (c, next) => {
-    if (c.req.path === "/admin/login" || c.req.path.startsWith("/admin/static/")) return next();
+    const open = ["/admin/login", "/admin/forgot"];
+    if (open.includes(c.req.path) || c.req.path.startsWith("/admin/static/") || c.req.path.startsWith("/admin/reset/")) {
+      return next();
+    }
     return requireSession(c, next);
   });
 
@@ -403,7 +419,144 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
   });
   admin.get("/admin/albums", (c) => shell("Albums", "albums", "<h1>Albums</h1><p class=\"muted\">No albums yet.</p>")(c));
 
-  registerModeration(admin, ctx, wantsJson);
+  // ---- Forgotten password ----------------------------------------------------------------------
+  const safeNext = (value: unknown) =>
+    typeof value === "string" && /^\/admin(\/|\?|$)/.test(value) && !value.includes("//") ? value : "/admin";
+
+  admin.get("/admin/forgot", (c) => c.html(forgotPage(ctx.mailer !== null, false)));
+
+  admin.post("/admin/forgot", async (c) => {
+    if (!ctx.mailer) return c.html(forgotPage(false, false), 404);
+    const form = await c.req.parseBody();
+    const given = typeof form.email === "string" ? form.email.trim().toLowerCase() : "";
+    const owner = getOwner(db);
+    // The answer is the same whoever asks and whatever they type, so it reveals nothing about the owner.
+    if (owner && given === owner.email.toLowerCase()) {
+      const token = createReset(db, now());
+      if (token) {
+        const link = `${ctx.origin}/admin/reset/${token}`;
+        const mailer = ctx.mailer;
+        // Sent in the background so a slow mail server cannot be told apart from a wrong address.
+        void mailer
+          .send({
+            to: owner.email,
+            subject: `Reset your password for ${ctx.hostname}`,
+            text: `Someone, hopefully you, asked to reset the owner password for ${ctx.hostname}.
+
+Open this link within one hour to choose a new password:
+
+${link}
+
+The link works once. If you did not ask for this, ignore this email: your password stays as it is.
+`,
+          })
+          .catch((err) => console.error("Could not send the password reset email:", err instanceof Error ? err.message : err));
+      }
+    }
+    return c.html(forgotPage(true, true));
+  });
+
+  const resetResponse = (c: Context, body: string, status: 200 | 400 | 410 = 200) => {
+    c.header("Referrer-Policy", "no-referrer");
+    return c.html(body, status);
+  };
+
+  admin.get("/admin/reset/:token", (c) => {
+    const token = c.req.param("token");
+    return resetIsValid(db, token, now()) ? resetResponse(c, resetPage(token)) : resetResponse(c, linkExpiredPage(), 410);
+  });
+
+  admin.post("/admin/reset/:token", async (c) => {
+    const token = c.req.param("token");
+    if (!resetIsValid(db, token, now())) return resetResponse(c, linkExpiredPage(), 410);
+    const owner = getOwner(db)!;
+    const form = await c.req.parseBody();
+    const password = typeof form.password === "string" ? form.password : "";
+    const errors: string[] = [];
+    if (password !== form.confirm) errors.push("The two passwords are not the same.");
+    const problem = validateOwnerPassword(password, owner);
+    if (problem) errors.push(problem);
+    if (errors.length) return resetResponse(c, resetPage(token, errors), 400);
+    await changeOwnerPassword(db, password, now());
+    revokeAllSessions(db);
+    return c.redirect("/admin/login?reset=1", 302);
+  });
+
+  // ---- Re-authentication -----------------------------------------------------------------------
+  /** A guarded action calls this first: it redirects to the password prompt unless the password was confirmed in the last 5 minutes. */
+  const requireFresh = (c: Context<Env>, next: string): Response | null =>
+    isFresh(c.get("session"), now()) ? null : c.redirect(`/admin/reauth?next=${encodeURIComponent(next)}`, 303);
+
+  /** Checks the owner's password, with the same escalating delay as signing in. */
+  async function passwordMatches(given: string): Promise<"ok" | "wrong" | "throttled"> {
+    const keys = ["reauth:owner"];
+    if (retryAfter(db, keys, now()) > 0) return "throttled";
+    const owner = getOwner(db);
+    if (owner && given && (await verifyPassword(given, owner.passwordHash))) {
+      clearFailures(db, keys);
+      return "ok";
+    }
+    recordFailure(db, keys, now());
+    return "wrong";
+  }
+
+  admin.get("/admin/reauth", (c) => c.html(reauthPage(c.get("session"), safeNext(c.req.query("next")))));
+
+  admin.post("/admin/reauth", async (c) => {
+    const form = await c.req.parseBody();
+    const next = safeNext(form.next);
+    const session = c.get("session");
+    const result = await passwordMatches(typeof form.password === "string" ? form.password : "");
+    if (result === "ok") {
+      confirmPassword(db, session.id, now());
+      return c.redirect(next, 302);
+    }
+    return c.html(
+      reauthPage(session, next, result === "throttled" ? "Too many attempts. Please wait a moment." : "That is not your password."),
+      result === "throttled" ? 429 : 403,
+    );
+  });
+
+  // ---- Account settings ------------------------------------------------------------------------
+  const accountHtml = (c: Context<Env>, notices: string[] = [], errors: string[] = [], status: 200 | 400 | 403 | 429 = 200) =>
+    c.html(adminLayout("Account", "account", c.get("session"), accountPage(c.get("session"), getOwner(db)!.email, notices, errors)), status);
+
+  admin.get("/admin/account", (c) => accountHtml(c));
+
+  admin.post("/admin/account/password", async (c) => {
+    const form = await c.req.parseBody();
+    const owner = getOwner(db)!;
+    const check = await passwordMatches(typeof form.current_password === "string" ? form.current_password : "");
+    if (check !== "ok") {
+      return accountHtml(c, [], [check === "throttled" ? "Too many attempts. Please wait a moment." : "Your current password is not right."], check === "throttled" ? 429 : 403);
+    }
+    const password = typeof form.password === "string" ? form.password : "";
+    const errors: string[] = [];
+    if (password !== form.confirm) errors.push("The two new passwords are not the same.");
+    const problem = validateOwnerPassword(password, owner);
+    if (problem) errors.push(problem);
+    if (errors.length) return accountHtml(c, [], errors, 400);
+    await changeOwnerPassword(db, password, now());
+    revokeOtherSessions(db, c.get("session").id);
+    confirmPassword(db, c.get("session").id, now());
+    return c.redirect("/admin/account", 302);
+  });
+
+  admin.post("/admin/account/email", async (c) => {
+    const form = await c.req.parseBody();
+    const check = await passwordMatches(typeof form.current_password === "string" ? form.current_password : "");
+    if (check !== "ok") {
+      return accountHtml(c, [], [check === "throttled" ? "Too many attempts. Please wait a moment." : "Your current password is not right."], check === "throttled" ? 429 : 403);
+    }
+    const email = typeof form.email === "string" ? form.email.trim() : "";
+    const problem = validateEmail(email);
+    if (problem) return accountHtml(c, [], [problem], 400);
+    changeOwnerEmail(db, email, now());
+    confirmPassword(db, c.get("session").id, now());
+    return c.redirect("/admin/account", 302);
+  });
+
+  registerModeration(admin, ctx, wantsJson, requireFresh);
 
   admin.get("/admin/followers", (c) => {
     const followers = listFollowers(db);

@@ -2,6 +2,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** How long after typing the password again a guarded action may be done without asking once more. */
+export const REAUTH_WINDOW_MS = 5 * 60 * 1000;
 const SLIDE_AFTER_MS = 60 * 1000;
 
 export interface Session {
@@ -11,6 +13,8 @@ export interface Session {
   csrfToken: string;
   createdAt: number;
   lastSeenAt: number;
+  /** When the owner last confirmed their password in this session; signing in counts. */
+  reauthAt: number;
   userAgent: string;
   ip: string;
 }
@@ -28,12 +32,13 @@ export function createSession(
     csrfToken: randomBytes(24).toString("base64url"),
     createdAt: now,
     lastSeenAt: now,
+    reauthAt: now,
     userAgent: meta.userAgent.slice(0, 300),
     ip: meta.ip,
   };
   db.prepare(
-    `INSERT INTO sessions (id, token_hash, csrf_token, created_at, last_seen_at, expires_at, user_agent, ip)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sessions (id, token_hash, csrf_token, created_at, last_seen_at, expires_at, user_agent, ip, reauth_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     session.id,
     hashToken(token),
@@ -43,6 +48,7 @@ export function createSession(
     now + SESSION_TTL_MS,
     session.userAgent,
     session.ip,
+    now,
   );
   return { token, session };
 }
@@ -55,6 +61,7 @@ interface Row {
   expires_at: number;
   user_agent: string;
   ip: string;
+  reauth_at: number | null;
 }
 
 const toSession = (r: Row): Session => ({
@@ -62,6 +69,7 @@ const toSession = (r: Row): Session => ({
   csrfToken: r.csrf_token,
   createdAt: r.created_at,
   lastSeenAt: r.last_seen_at,
+  reauthAt: r.reauth_at ?? r.created_at,
   userAgent: r.user_agent,
   ip: r.ip,
 });
@@ -100,4 +108,14 @@ export function revokeSession(db: DatabaseSync, id: string): void {
 
 export function revokeAllSessions(db: DatabaseSync): void {
   db.prepare("DELETE FROM sessions").run();
+}
+
+export const isFresh = (session: Session, now: number): boolean => now - session.reauthAt <= REAUTH_WINDOW_MS;
+
+export function confirmPassword(db: DatabaseSync, sessionId: string, now: number): void {
+  db.prepare("UPDATE sessions SET reauth_at = ? WHERE id = ?").run(now, sessionId);
+}
+
+export function revokeOtherSessions(db: DatabaseSync, keepId: string): void {
+  db.prepare("DELETE FROM sessions WHERE id != ?").run(keepId);
 }

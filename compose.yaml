@@ -5,6 +5,13 @@ services:
     environment:
       SITE_HOSTNAME: ${SITE_HOSTNAME:?set SITE_HOSTNAME in .env}
       TRUST_PROXY: "true"
+      # Outgoing email for password reset; leave SMTP_HOST empty to run without it.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-starttls}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     volumes:
       - photo-data:/data
     expose:

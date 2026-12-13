@@ -40,6 +40,8 @@ export async function startTestSite(
     pageSize?: number;
     maxRequestBytes?: number;
     allowPrivateNetworks?: boolean;
+    /** "none" starts without email configured; "broken" points at a port nothing listens on. Default: the fake sink. */
+    smtp?: "sink" | "none" | "broken";
   } = {},
 ): Promise<TestSite> {
   const dataDir = await mkdtemp(join(tmpdir(), "photo-site-test-"));
@@ -63,6 +65,15 @@ export async function startTestSite(
         cookieSecure: true,
         trustProxy: false,
         publicOrigin: `https://${hostname}`,
+        smtp:
+          (overrides.smtp ?? "sink") === "none"
+            ? null
+            : {
+                host: "127.0.0.1",
+                port: overrides.smtp === "broken" ? 1 : smtp.port,
+                secure: "none",
+                from: `site@${hostname}`,
+              },
       },
       {
         now: clock.now,
@@ -221,6 +232,11 @@ export class Browser {
     });
     this.absorb(res);
     return (await res.json()) as T;
+  }
+
+  /** Confirms the password again, as the re-authentication page does, and returns where it leads. */
+  async reauth(password = OWNER.password, next = "/admin"): Promise<Response> {
+    return this.postWithCsrf("/admin/reauth", { password, next }, `/admin/reauth?next=${encodeURIComponent(next)}`);
   }
 
   async csrfToken(path = "/admin"): Promise<string> {
