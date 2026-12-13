@@ -1,8 +1,7 @@
-import { createInterface } from "node:readline";
-import { Writable } from "node:stream";
+import { createInterface } from "node:readline/promises";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
-import { createOwner, OwnerError, validateNewOwner } from "./owner.js";
+import { createOwner, OwnerError } from "./owner.js";
 
 function parseFlags(argv: string[]): Record<string, string> {
   const flags: Record<string, string> = {};
@@ -13,56 +12,91 @@ function parseFlags(argv: string[]): Record<string, string> {
   return flags;
 }
 
-function ask(question: string, hidden = false): Promise<string> {
-  const muted = new Writable({
-    write(chunk, _enc, cb) {
-      if (!hidden) process.stdout.write(chunk);
-      cb();
-    },
-  });
-  const rl = createInterface({ input: process.stdin, output: muted, terminal: process.stdin.isTTY });
-  process.stdout.write(question);
-  return new Promise((resolve) => {
-    rl.question("", (answer) => {
-      if (hidden) process.stdout.write("\n");
-      rl.close();
-      resolve(answer);
-    });
+function readHidden(prompt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const stdin = process.stdin;
+    process.stdout.write(prompt);
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding("utf8");
+    let typed = "";
+    const finish = () => {
+      stdin.off("data", onData);
+      stdin.setRawMode(false);
+      stdin.pause();
+      process.stdout.write("\n");
+    };
+    const onData = (chunk: string) => {
+      for (const ch of chunk) {
+        if (ch === "\r" || ch === "\n") {
+          finish();
+          resolve(typed);
+          return;
+        }
+        if (ch === "\u0003") {
+          finish();
+          reject(new OwnerError("Cancelled."));
+          return;
+        }
+        if (ch === "\u007f" || ch === "\b") typed = typed.slice(0, -1);
+        else if (ch >= " ") typed += ch;
+      }
+    };
+    stdin.on("data", onData);
   });
 }
 
-async function value(flags: Record<string, string>, name: string, label: string, def?: string) {
+type Prompter = (label: string, def?: string) => Promise<string>;
+
+async function value(
+  flags: Record<string, string>,
+  name: string,
+  label: string,
+  prompt: Prompter | null,
+  def?: string,
+): Promise<string> {
   const given = flags[name];
   if (given !== undefined) return given;
-  if (!process.stdin.isTTY) throw new OwnerError(`Missing --${name}=... (not running interactively).`);
-  const suffix = def ? ` [${def}]` : "";
-  return (await ask(`${label}${suffix}: `)) || def || "";
+  if (!prompt) throw new OwnerError(`Missing --${name}=... (not running interactively).`);
+  return prompt(label, def);
 }
 
 async function createOwnerCommand(argv: string[]): Promise<void> {
   const config = loadConfig();
   const flags = parseFlags(argv);
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const db = openDatabase(config.dataDir);
   try {
-    const username = await value(flags, "username", "Login username");
-    const fediverseName = await value(
-      flags,
-      "fediverse-name",
-      "Fediverse name (the part before @" + config.hostname + ")",
-      username.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 30),
-    );
-    const email = await value(flags, "email", "Email address");
+    const rl = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : null;
+    const prompt: Prompter | null = rl
+      ? async (label, def) => {
+          const answer = (await rl.question(`${label}${def ? ` [${def}]` : ""}: `)).trim();
+          return answer || def || "";
+        }
+      : null;
+    let username: string, fediverseName: string, email: string;
+    try {
+      username = await value(flags, "username", "Login username", prompt);
+      fediverseName = await value(
+        flags,
+        "fediverse-name",
+        `Fediverse name (the part before @${config.hostname})`,
+        prompt,
+        username.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 30),
+      );
+      email = await value(flags, "email", "Email address", prompt);
+    } finally {
+      rl?.close();
+    }
+
     let password = process.env.OWNER_PASSWORD;
     if (!password) {
-      if (!process.stdin.isTTY) throw new OwnerError("Set OWNER_PASSWORD when not running interactively.");
-      password = await ask("Password: ", true);
-      const again = await ask("Password (again): ", true);
+      if (!interactive) throw new OwnerError("Set OWNER_PASSWORD when not running interactively.");
+      password = await readHidden("Password: ");
+      const again = await readHidden("Password (again): ");
       if (password !== again) throw new OwnerError("Passwords do not match.");
     }
-    const input = { username, fediverseName, email, password };
-    const problem = validateNewOwner(input);
-    if (problem && problem.includes("already")) throw new OwnerError(problem);
-    await createOwner(db, input, Date.now());
+    await createOwner(db, { username, fediverseName, email, password }, Date.now());
     console.log(`Owner "${username}" created. Fediverse handle: @${fediverseName}@${config.hostname}`);
   } finally {
     db.close();
