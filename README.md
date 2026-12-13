@@ -47,6 +47,8 @@ The site is one ActivityPub `Person`, `@<fediverse name>@<SITE_HOSTNAME>`, built
 
 Remote accounts can follow the site; follows are accepted automatically and listed under **Followers** in the admin. Posting, editing or deleting a Post sends a signed `Create`, `Update` or `Delete` to every follower (a Post is one `Note` with one image, its alt text and its hashtags; Unlisted posts are addressed to followers with Public in `cc`), and saving the profile sends an `Update` of the actor. Deliveries go through a persistent queue stored in the database and are retried automatically. A deleted Post's URL answers `410 Gone` with a `Tombstone`. Albums and Photos that are not posted never federate.
 
+Incoming likes, boosts and replies from other servers appear on the Photo page: like and boost counts with the handles of who did it, and replies as a threaded list. Replies are reduced to plain text (no markup, no images, no avatars; remote media is never fetched or shown), link back to the original, and only public and unlisted ones are kept: followers-only and direct messages are dropped. A reply is accepted only if it was written by the account that signed it, on that account's own server. Remote edits and deletes of replies are mirrored silently, and a remote account that deletes itself takes its replies and reactions with it.
+
 The signing keys are created on first use and stored in the database. They are your identity: back them up with everything else, and do not lose them.
 
 ## Tests and checks

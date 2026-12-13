@@ -20,6 +20,10 @@ export interface FediverseServer {
   inboxUrl: string;
   /** Everything this server's inboxes received, in order. */
   received: Delivery[];
+  /** Signs and POSTs any activity to the site's inbox, as this server's actor. */
+  deliver(site: TestSite, activity: Json): Promise<Response>;
+  /** Paths of every GET this server received other than for its own actor (e.g. someone fetching its images). */
+  strayGets: string[];
   follow(site: TestSite, opts?: { id?: string; object?: string }): Promise<Response>;
   unfollow(site: TestSite, followId?: string): Promise<Response>;
   waitFor(predicate: (d: Delivery) => boolean, timeoutMs?: number): Promise<Delivery>;
@@ -37,6 +41,7 @@ export async function startFediverseServer(
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
   const received: Delivery[] = [];
+  const strayGets: string[] = [];
   let origin = "";
 
   const actorJson = () => ({
@@ -60,6 +65,7 @@ export async function startFediverseServer(
         res.writeHead(200, { "content-type": "application/activity+json" });
         return void res.end(JSON.stringify(actorJson()));
       }
+      if (req.method === "GET") strayGets.push(path);
       if (req.method === "POST" && (path === `/users/${name}/inbox` || path === "/inbox")) {
         let activity: Json = {};
         try {
@@ -150,6 +156,8 @@ export async function startFediverseServer(
     actorId,
     inboxUrl: `${origin}/users/${name}/inbox`,
     received,
+    strayGets,
+    deliver: (site, activity) => signedPost(site, "/users/ansel/inbox", activity),
     follow: (site, opts = {}) => signedPost(site, "/users/ansel/inbox", followActivity(site, opts.id, opts.object)),
     unfollow: (site, followId) =>
       signedPost(site, "/users/ansel/inbox", {

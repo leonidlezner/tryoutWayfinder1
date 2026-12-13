@@ -1,4 +1,5 @@
 import { escapeHtml as h } from "./html.js";
+import type { Reaction, ReplyNode } from "./interactions.js";
 import type { Photo } from "./photos.js";
 import type { Post } from "./posts.js";
 
@@ -81,7 +82,55 @@ export function streamPage(chrome: Chrome, items: StreamItem[], page: number, pa
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
 
-export function photoPage(chrome: Chrome, { post, photo }: StreamItem): string {
+export interface Interactions {
+  likes: Reaction[];
+  boosts: Reaction[];
+  replies: ReplyNode[];
+}
+
+const MAX_NAMED = 20;
+const MAX_NESTING = 5;
+const isWebUrl = (u: string) => /^https?:\/\//i.test(u);
+
+/** A link to somebody else's page: never trusted, so it carries no referrer or opener. */
+const remoteLink = (url: string, label: string, cls = ""): string =>
+  isWebUrl(url)
+    ? `<a${cls ? ` class="${cls}"` : ""} href="${h(url)}" rel="nofollow noopener noreferrer">${h(label)}</a>`
+    : h(label);
+
+function reactionSummary(i: Interactions): string {
+  const count = (n: number, one: string, many: string) => `<strong>${n}</strong> ${n === 1 ? one : many}`;
+  const parts: string[] = [];
+  if (i.likes.length) parts.push(count(i.likes.length, "like", "likes"));
+  if (i.boosts.length) parts.push(count(i.boosts.length, "boost", "boosts"));
+  if (!parts.length) return "";
+  const who = (label: string, list: Reaction[]) => {
+    if (!list.length) return "";
+    const shown = list.slice(0, MAX_NAMED).map((r) => remoteLink(r.actorId, r.handle));
+    const more = list.length > MAX_NAMED ? ` and ${list.length - MAX_NAMED} more` : "";
+    return `<p class="who">${label} ${shown.join(", ")}${more}</p>`;
+  };
+  return `<section class="reactions"><p>${parts.join(" · ")}</p>${who("Liked by", i.likes)}${who("Boosted by", i.boosts)}</section>`;
+}
+
+function replyItems(nodes: ReplyNode[], depth: number): string {
+  return nodes
+    .map((r) => {
+      const when = new Date(r.publishedAt).toISOString().slice(0, 10);
+      const article = `<article class="reply"><header><strong>${h(r.name)}</strong> ${remoteLink(r.actorId, r.handle, "handle")} <time datetime="${when}">${when}</time> ${remoteLink(r.url, "original", "original")}</header><div class="text">${h(r.content)}</div></article>`;
+      if (!r.children.length) return `<li>${article}</li>`;
+      // Past the nesting limit, answers stay at the same level so the page does not shrink to nothing.
+      return depth >= MAX_NESTING
+        ? `<li>${article}</li>${replyItems(r.children, depth)}`
+        : `<li>${article}<ol>${replyItems(r.children, depth + 1)}</ol></li>`;
+    })
+    .join("");
+}
+
+const replySection = (replies: ReplyNode[]): string =>
+  replies.length ? `<section class="replies"><h2>Replies</h2><ol class="thread">${replyItems(replies, 1)}</ol></section>` : "";
+
+export function photoPage(chrome: Chrome, { post, photo }: StreamItem, interactions: Interactions): string {
   const d = photo.derivatives!;
   const m = photo.metadata;
   const details: [string, string][] = [];
@@ -97,7 +146,7 @@ export function photoPage(chrome: Chrome, { post, photo }: StreamItem): string {
   const body = `<article class="photo">
 <picture><source type="image/webp" srcset="${h(d.display.webp)}"><img class="hero" src="${h(d.display.jpeg)}" alt="${h(altOf(post))}" width="${d.display.width}" height="${d.display.height}"></picture>
 <div class="cols">
-<div class="caption">${post.caption ? h(post.caption) : ""}</div>
+<div class="main"><div class="caption">${post.caption ? h(post.caption) : ""}</div>${reactionSummary(interactions)}${replySection(interactions.replies)}</div>
 <aside><h2>Details</h2><dl>${details.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join("")}</dl></aside>
 </div></article>`;
   return siteLayout(chrome, `${title} · ${chrome.hostname}`, body, {
@@ -172,6 +221,11 @@ h2{font-size:16px;margin:0 0 8px}
 .bio{overflow-wrap:anywhere}.bio p{margin:0 0 8px}
 .links{list-style:none;padding:0}.links li{margin:4px 0}.links .label{color:#777;margin-right:6px}
 .verified{color:#1a7f37;font-size:13px}
+.reactions{margin:16px 0}.reactions p{margin:2px 0}.reactions .who{color:#555;font-size:14px;overflow-wrap:anywhere}
+.replies h2{margin-top:24px}
+.thread,.thread ol{list-style:none;padding-left:0;margin:0}.thread ol{margin-left:18px;padding-left:12px;border-left:2px solid #e5e5e5}
+.thread li{margin:12px 0}.reply header{font-size:14px;color:#555;overflow-wrap:anywhere}
+.reply .handle,.reply .original{color:#555}.reply .text{white-space:pre-line;overflow-wrap:anywhere;margin-top:2px}
 .muted{color:#777}
 @media (max-width:700px){.cols{grid-template-columns:1fr}main{padding:12px}}
 `;

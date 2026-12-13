@@ -6,6 +6,7 @@ import type { Federation } from "@fedify/fedify";
 import type { SerialQueue } from "./jobs.js";
 import type { Publisher } from "./publisher.js";
 import { getOwner } from "./owner.js";
+import { reactionsFor, replyTree } from "./interactions.js";
 import { getPhoto, type PhotoService } from "./photos.js";
 import {
   countPublicPosts,
@@ -137,7 +138,17 @@ export function createApp(ctx: AppContext): Hono {
     const photo = /^[A-Za-z0-9_-]{12}$/.test(photoId) ? getPhoto(ctx.db, photoId) : null;
     if (!photo || !photo.derivatives || !post) return notFound(c);
     if (post.visibility === "unlisted") c.header("X-Robots-Tag", "noindex");
-    return c.html(photoPage(chrome(), { post, photo }));
+    return c.html(
+      photoPage(
+        chrome(),
+        { post, photo },
+        {
+          likes: reactionsFor(ctx.db, post.id, "like"),
+          boosts: reactionsFor(ctx.db, post.id, "boost"),
+          replies: replyTree(ctx.db, post.id),
+        },
+      ),
+    );
   };
 
   app.get("/photos/:id", (c) => {

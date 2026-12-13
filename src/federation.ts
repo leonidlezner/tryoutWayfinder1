@@ -6,17 +6,22 @@ import {
 import { SqliteKvStore, SqliteMessageQueue } from "@fedify/sqlite";
 import {
   Accept,
+  Announce,
+  Article,
+  Create,
   Delete,
   Endpoints,
   Follow,
   Hashtag,
   Image,
+  Like,
   Note,
   Person,
   PropertyValue,
   PUBLIC_COLLECTION,
   Tombstone,
   Undo,
+  Update,
 } from "@fedify/vocab";
 import { Temporal } from "temporal-polyfill";
 import type { DatabaseSync } from "node:sqlite";
@@ -25,7 +30,17 @@ import { countFollowers, listFollowers, removeFollower, upsertFollower } from ".
 import { ensureActorKeyPairs } from "./keys.js";
 import { getOwner } from "./owner.js";
 import { getPhoto } from "./photos.js";
+import {
+  addReaction,
+  addReply,
+  deleteReply,
+  findReply,
+  forgetActor,
+  removeReaction,
+  updateReply,
+} from "./interactions.js";
 import { getPostById, tombstonedAt } from "./posts.js";
+import { htmlToText } from "./text.js";
 import { bioToHtml, getProfile } from "./profile.js";
 import { captionToHtml } from "./tags.js";
 
@@ -140,14 +155,119 @@ export function createSiteFederation(deps: FederationDeps): SiteFederation {
     })
     .on(Undo, async (ctx, undo) => {
       const object = await undo.getObject(ctx);
-      if (object instanceof Follow && undo.actorId != null) removeFollower(db, undo.actorId.href);
+      if (undo.actorId == null) return;
+      if (object instanceof Follow) removeFollower(db, undo.actorId.href);
+      else if (object instanceof Like || object instanceof Announce) {
+        const target = ownPost(ctx, object.objectId);
+        if (target) removeReaction(db, target, undo.actorId.href, object instanceof Like ? "like" : "boost");
+      }
+    })
+    .on(Like, (ctx, like) => react(ctx, like, "like"))
+    .on(Announce, (ctx, announce) => react(ctx, announce, "boost"))
+    .on(Create, async (ctx, create) => {
+      const note = await create.getObject(ctx);
+      if (!(note instanceof Note || note instanceof Article) || !authentic(create.actorId, note)) return;
+      const target = replyTarget(ctx, note.replyTargetId);
+      if (!target) return;
+      // Only replies anyone could read are shown: Public (to) or Unlisted (cc). Followers-only and direct are dropped.
+      const audience = [...create.toIds, ...create.ccIds, ...note.toIds, ...note.ccIds];
+      if (!audience.some((u) => u.href === PUBLIC_COLLECTION.href)) return;
+      if (target.reply && target.reply.postId !== target.postId) return;
+      const who = await describe(create.actorId!, () => create.getActor(ctx));
+      const text = htmlToText(String(note.content ?? ""));
+      if (!text) return;
+      const published = note.published ? Number(note.published.epochMilliseconds) : now();
+      addReply(
+        db,
+        {
+          id: note.id!.href,
+          postId: target.postId,
+          parentId: target.reply?.id ?? null,
+          actorId: create.actorId!.href,
+          handle: who.handle,
+          name: who.name,
+          url: linkOf(note),
+          content: text,
+          publishedAt: Math.min(published, now()),
+        },
+        now(),
+      );
+    })
+    .on(Update, async (ctx, update) => {
+      const note = await update.getObject(ctx);
+      if (!(note instanceof Note || note instanceof Article) || !authentic(update.actorId, note)) return;
+      const existing = findReply(db, note.id!.href);
+      if (!existing || existing.actorId !== update.actorId!.href) return;
+      const text = htmlToText(String(note.content ?? ""));
+      if (text) updateReply(db, existing.id, existing.actorId, text, existing.name);
     })
     .on(Delete, (ctx, del) => {
-      // A remote account that deleted itself no longer follows anyone.
-      if (del.actorId != null && del.objectId != null && del.actorId.href === del.objectId.href) {
+      if (del.actorId == null || del.objectId == null) return;
+      if (del.actorId.href === del.objectId.href) {
+        // A remote account that deleted itself no longer follows, likes or replies to anything.
         removeFollower(db, del.actorId.href);
+        forgetActor(db, del.actorId.href);
+        return;
       }
+      deleteReply(db, del.objectId.href, del.actorId.href);
     });
+
+  /** The Post a URL refers to, if it is one of ours. */
+  function ownPost(ctx: { parseUri: Context<void>["parseUri"] }, id: URL | null): string | null {
+    if (!id) return null;
+    const parsed = ctx.parseUri(id);
+    if (parsed?.type !== "object" || parsed.class !== Note) return null;
+    const postId = parsed.values.id;
+    return postId && getPostById(db, postId) ? postId : null;
+  }
+
+  /** What a reply answers: one of our Posts, or a reply we already hold. */
+  function replyTarget(ctx: { parseUri: Context<void>["parseUri"] }, id: URL | null) {
+    if (!id) return null;
+    const postId = ownPost(ctx, id);
+    if (postId) return { postId, reply: null };
+    const reply = findReply(db, id.href);
+    return reply ? { postId: reply.postId, reply } : null;
+  }
+
+  /** The note must be by the actor who signed the activity, and live on that actor's own origin. */
+  function authentic(actor: URL | null, note: Note | Article): boolean {
+    if (!actor || !note.id || !note.attributionId) return false;
+    return note.attributionId.href === actor.href && note.id.origin === actor.origin;
+  }
+
+  const linkOf = (note: Note | Article): string => {
+    const u = note.url;
+    const href = u instanceof URL ? u.href : (note.id?.href ?? "");
+    return /^https?:\/\//.test(href) ? href : (note.id?.href ?? "");
+  };
+
+  async function describe(
+    actorId: URL,
+    load: () => Promise<{ preferredUsername?: unknown; name?: unknown } | null>,
+  ): Promise<{ handle: string; name: string }> {
+    let actor: { preferredUsername?: unknown; name?: unknown } | null = null;
+    try {
+      actor = await load();
+    } catch {
+      actor = null;
+    }
+    const fallback = actorId.pathname.split("/").filter(Boolean).pop() ?? actorId.host;
+    const username = actor?.preferredUsername ? String(actor.preferredUsername) : fallback;
+    return { handle: `@${username}@${actorId.host}`, name: actor?.name ? String(actor.name) : username };
+  }
+
+  async function react(
+    ctx: { parseUri: Context<void>["parseUri"] } & object,
+    activity: Like | Announce,
+    kind: "like" | "boost",
+  ): Promise<void> {
+    if (!activity.actorId) return;
+    const postId = ownPost(ctx, activity.objectId);
+    if (!postId) return;
+    const who = await describe(activity.actorId, () => activity.getActor(ctx as never));
+    addReaction(db, { postId, actorId: activity.actorId.href, kind, handle: who.handle, name: who.name }, now());
+  }
 
   federation
     .setFollowersDispatcher("/users/{identifier}/followers", (ctx, identifier) => {

@@ -126,6 +126,33 @@ const migrations: { version: number; sql: string }[] = [
       followed_at INTEGER NOT NULL
     ) STRICT;`,
   },
+  {
+    version: 7,
+    sql: `CREATE TABLE reactions (
+      post_id TEXT NOT NULL REFERENCES posts (id) ON DELETE CASCADE,
+      actor_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('like', 'boost')),
+      handle TEXT NOT NULL,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (post_id, actor_id, kind)
+    ) STRICT;
+    CREATE TABLE replies (
+      id TEXT PRIMARY KEY,
+      post_id TEXT NOT NULL REFERENCES posts (id) ON DELETE CASCADE,
+      parent_id TEXT,
+      actor_id TEXT NOT NULL,
+      handle TEXT NOT NULL,
+      name TEXT NOT NULL,
+      url TEXT NOT NULL,
+      content TEXT NOT NULL,
+      published_at INTEGER NOT NULL,
+      received_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX replies_post ON replies (post_id, published_at);
+    CREATE INDEX replies_actor ON replies (actor_id);
+    CREATE INDEX reactions_actor ON reactions (actor_id);`,
+  },
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {
