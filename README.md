@@ -184,3 +184,7 @@ The data directory has the same layout on both paths, so a site can move between
 - **`/sitemap.xml`:** the Stream, Albums overview, profile, non-empty albums, Public Post and album photo pages, and tag pages used by 3 or more Public Posts. Unlisted Posts and private photos are left out.
 - **`/robots.txt`:** turns away known AI-training crawlers (GPTBot, ClaudeBot, CCBot, Google-Extended, Applebot-Extended, Bytespider and others) and keeps `/admin` out of search. It says nothing about `/users`, `/inbox`, `/posts`, `/.well-known` or `/nodeinfo`, so federation is unaffected. Every public page also carries `<meta name="robots" content="noai,noimageai">`. These are requests; a crawler that ignores them cannot be stopped by this site.
 - Deleted Posts and Photos answer `410 Gone` (with a `Tombstone` for ActivityPub clients); unknown addresses answer `404`.
+
+## Library filters
+
+The admin Library has a filter bar: free text (matches file name, caption and alt text, ignoring case), album, tag, state (Ready, Processing, Failed) and posted or not posted. Filters combine, show "Showing N of M photos", and live in the address (`/admin?album=…&posted=unposted`), so they can be bookmarked; they also apply to the JSON listing at `/admin/photos`. It is plain SQL `LIKE` with the typed text escaped; there is no search engine or full-text index.

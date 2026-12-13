@@ -6,6 +6,7 @@ import { noopPublisher, type Publisher } from "./publisher.js";
 import type { SerialQueue } from "./jobs.js";
 import { probeImage, processImage } from "./processing.js";
 import type { MediaStore } from "./storage.js";
+import { normalizeTag } from "./tags.js";
 
 export type PhotoState = "processing" | "ready" | "failed";
 
@@ -69,6 +70,51 @@ function toPhoto(r: Row): Photo {
       : null,
     createdAt: r.created_at,
   };
+}
+
+export interface LibraryFilters {
+  q: string;
+  album: string;
+  tag: string;
+  state: string;
+  posted: string;
+}
+
+export const NO_FILTERS: LibraryFilters = { q: "", album: "", tag: "", state: "", posted: "" };
+
+/** Lists photos narrowed by the Library filters, all in plain SQL. A value that is not one of the options is ignored. */
+export function filterPhotos(db: DatabaseSync, filters: LibraryFilters): Photo[] {
+  const where: string[] = [];
+  const args: string[] = [];
+  const q = filters.q.trim();
+  if (q) {
+    // The text is data, not a pattern: % _ and \ are escaped so they only match themselves.
+    const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+    where.push("(ph.filename LIKE ? ESCAPE '\\' OR po.caption LIKE ? ESCAPE '\\' OR po.alt_text LIKE ? ESCAPE '\\')");
+    args.push(like, like, like);
+  }
+  if (filters.album) {
+    where.push("EXISTS (SELECT 1 FROM album_photos ap WHERE ap.photo_id = ph.id AND ap.album_id = ?)");
+    args.push(filters.album);
+  }
+  const tag = filters.tag.trim().replace(/^#/, "");
+  if (tag) {
+    where.push("EXISTS (SELECT 1 FROM post_tags t WHERE t.post_id = po.id AND t.tag = ?)");
+    args.push(normalizeTag(tag));
+  }
+  if (["ready", "processing", "failed"].includes(filters.state)) {
+    where.push("ph.state = ?");
+    args.push(filters.state);
+  }
+  if (filters.posted === "posted") where.push("po.id IS NOT NULL");
+  if (filters.posted === "unposted") where.push("po.id IS NULL");
+  const rows = db
+    .prepare(
+      `SELECT ph.* FROM photos ph LEFT JOIN posts po ON po.photo_id = ph.id
+       ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ph.created_at DESC, ph.rowid DESC`,
+    )
+    .all(...args) as unknown as Row[];
+  return rows.map(toPhoto);
 }
 
 export function listPhotos(db: DatabaseSync): Photo[] {

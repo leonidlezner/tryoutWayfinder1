@@ -1,6 +1,6 @@
 import { escapeHtml as h } from "./html.js";
 import type { Follower } from "./followers.js";
-import type { Photo, UploadResult } from "./photos.js";
+import { NO_FILTERS, type LibraryFilters, type Photo, type UploadResult } from "./photos.js";
 import { MAX_ALT_TEXT, MAX_CAPTION, type Post, type PostInput } from "./posts.js";
 import { MAX_BIO, MAX_DISPLAY_NAME, MAX_LINKS, MAX_LINK_LABEL, type Profile } from "./profile.js";
 import type { Session } from "./sessions.js";
@@ -239,6 +239,7 @@ td.thumb img{display:block}
 .state{padding:1px 8px;border-radius:9px;background:#eee;font-size:13px}
 .state.ready{background:#d9f2dc}.state.processing{background:#fff0c2}.state.failed{background:#fbd3d3}
 td.thumb{width:60px}.upload{margin-bottom:16px}.rejected{color:#a00}.duplicate{color:#a60}
+.filters{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:end;margin:16px 0 4px}.filters label{display:flex;flex-direction:column;font-size:14px;gap:2px}.filters input,.filters select{font:inherit;padding:4px 6px;max-width:100%}
 td form.inline-form{display:inline}
 td form{display:flex;gap:6px;align-items:center}td input{width:auto}
 `;
@@ -252,6 +253,7 @@ export function libraryPage(
   session: Session,
   results?: UploadResult[],
   posts: Map<string, Post> = new Map(),
+  filter?: { filters: LibraryFilters; albums: { id: string; title: string }[]; total: number },
 ): string {
   const csrf = `<input type="hidden" name="_csrf" value="${h(session.csrfToken)}">`;
   const summary = results
@@ -288,6 +290,22 @@ export function libraryPage(
 </tr>`,
     )
     .join("");
+  const f = filter?.filters ?? NO_FILTERS;
+  const option = (value: string, label: string, current: string) =>
+    `<option value="${h(value)}"${value === current ? " selected" : ""}>${h(label)}</option>`;
+  const active = Object.values(f).some((v) => v.trim() !== "");
+  const filterBar = filter
+    ? `<form method="get" action="/admin" class="filters" role="search" aria-label="Filter the Library">
+<label>Search <input type="search" name="q" value="${h(f.q)}" placeholder="File name, caption or alt text"></label>
+<label>Album <select name="album">${option("", "Any album", f.album)}${filter.albums.map((a) => option(a.id, a.title, f.album)).join("")}</select></label>
+<label>Tag <input name="tag" value="${h(f.tag)}" placeholder="#sunset"></label>
+<label>State <select name="state">${option("", "Any state", f.state)}${option("ready", "Ready", f.state)}${option("processing", "Processing", f.state)}${option("failed", "Failed", f.state)}</select></label>
+<label>Posted <select name="posted">${option("", "Posted or not", f.posted)}${option("posted", "Posted", f.posted)}${option("unposted", "Not posted", f.posted)}</select></label>
+<button type="submit">Filter</button>${active ? ' <a href="/admin">Clear filters</a>' : ""}
+</form>
+<p class="muted" aria-live="polite">Showing ${photos.length} of ${filter.total} ${filter.total === 1 ? "photo" : "photos"}.</p>`
+    : "";
+  const empty = filter && active ? '<p class="muted">No photos match these filters.</p>' : '<p class="muted">No photos yet.</p>';
   return `<h1>Library</h1>
 <form method="post" action="/admin/photos" enctype="multipart/form-data" class="upload">${csrf}
 <label>Upload photos <input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple required></label>
@@ -295,7 +313,8 @@ export function libraryPage(
 <label class="inline"><input type="checkbox" name="allow_duplicates"> Upload duplicates anyway</label>
 <button type="submit">Upload</button></form>
 ${summary}
-${photos.length ? `<table><thead><tr><th></th><th>Photo</th><th>State</th><th>Post</th><th>Date taken (UTC)</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No photos yet.</p>'}`;
+${filterBar}
+${photos.length ? `<table><thead><tr><th></th><th>Photo</th><th>State</th><th>Post</th><th>Date taken (UTC)</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : empty}`;
 }
 
 export interface ComposerValues {

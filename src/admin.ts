@@ -24,9 +24,9 @@ import {
 } from "./admin-views.js";
 import { changeOwnerEmail, changeOwnerPassword, getOwner, validateEmail, validateOwnerPassword } from "./owner.js";
 import { createReset, invalidateResets, resetIsValid } from "./resets.js";
-import { getPhoto, listPhotos, setTakenAt, type Photo } from "./photos.js";
+import { filterPhotos, getPhoto, listPhotos, setTakenAt, type LibraryFilters, type Photo } from "./photos.js";
 import { deletePost, getPostByPhoto, normalizePostInput, savePost, validatePostInput, type Post } from "./posts.js";
-import { suggestedTags } from "./albums.js";
+import { listAlbums, suggestedTags } from "./albums.js";
 import { extractHashtags, normalizeTag } from "./tags.js";
 import { backupStatus } from "./backup.js";
 import { registerAlbums } from "./admin-albums.js";
@@ -224,9 +224,20 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
     }
     return map;
   };
+  const filtersFrom = (c: Context): LibraryFilters => {
+    const one = (name: string) => c.req.query(name) ?? "";
+    return { q: one("q"), album: one("album"), tag: one("tag"), state: one("state"), posted: one("posted") };
+  };
   const libraryHtml = (c: Context<Env>, results?: Parameters<typeof libraryPage>[2]) => {
     const session = c.get("session");
-    return adminLayout("Library", "library", session, libraryPage(listPhotos(db), session, results, postsByPhoto()));
+    const filters = filtersFrom(c);
+    const albums = listAlbums(db).map((a) => ({ id: a.id, title: a.title }));
+    return adminLayout(
+      "Library",
+      "library",
+      session,
+      libraryPage(filterPhotos(db, filters), session, results, postsByPhoto(), { filters, albums, total: listPhotos(db).length }),
+    );
   };
   const photoJson = (p: Photo) => ({
     id: p.id,
@@ -244,7 +255,7 @@ export function registerAdmin(app: Hono, ctx: AppContext): void {
   admin.get("/admin", (c) => c.html(libraryHtml(c)));
 
   admin.get("/admin/photos", (c) =>
-    wantsJson(c) ? c.json({ photos: listPhotos(db).map(photoJson) }) : c.redirect("/admin", 302),
+    wantsJson(c) ? c.json({ photos: filterPhotos(db, filtersFrom(c)).map(photoJson) }) : c.redirect("/admin", 302),
   );
 
   admin.post("/admin/photos", async (c) => {
