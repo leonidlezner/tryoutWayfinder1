@@ -119,3 +119,23 @@ test("deleting an album removes it and its public pages", async ({ page, browser
   const { page: v } = await visitor(browser);
   expect((await v.goto(holder.site.baseUrl + "/albums/harbour-days"))!.status()).toBe(404);
 });
+
+test("album covers on the overview are uniform cards, whatever shape the photo has, with the title visible", async ({ browser }) => {
+  const api = await apiOwner(holder.site);
+  const tall = await api.upload([{ name: "tall.jpg", data: await makeImage({ width: 800, height: 1600 }) }], { json: true, allowDuplicates: true });
+  const id = ((await tall.json()) as { results: { photoId: string }[] }).results[0]!.photoId;
+  for (let i = 0; i < 100; i++) {
+    const p = (await api.getJson<{ photos: { id: string; state: string }[] }>("/admin/photos")).photos.find((x) => x.id === id)!;
+    if (p.state !== "processing") break;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  const created = await api.postWithCsrf("/admin/albums", { title: "Tall cover" }, "/admin/albums");
+  const albumId = created.headers.get("location")!.split("/").pop()!;
+  await api.postWithCsrf(`/admin/albums/${albumId}/photos`, { photo_ids: id }, `/admin/albums/${albumId}`);
+  const { page } = await visitor(browser);
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(holder.site.baseUrl + "/albums");
+  const box = await page.locator(".albums img").first().boundingBox();
+  expect(box!.width / box!.height).toBeCloseTo(1.5, 1); // 3:2 card, not the photo's own shape
+  await expect(page.locator(".albums .title", { hasText: "Tall cover" })).toBeInViewport();
+});

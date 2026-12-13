@@ -348,7 +348,7 @@ h2{font-size:16px;margin:0 0 8px}
 .reply .handle,.reply .original{color:#555}.reply .text{white-space:pre-line;overflow-wrap:anywhere;margin-top:2px}
 .muted{color:#777}
 .albums{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
-.albums a{display:block;text-decoration:none}.albums img{display:block;width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:3px;background:#eee}.albums .title{font-weight:600}
+.albums a{display:block;text-decoration:none}.albums img{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;border-radius:3px;background:#eee}.albums .title{display:block;font-weight:600;margin-top:6px;overflow-wrap:anywhere}
 .description{max-width:60ch;overflow-wrap:anywhere}
 .top nav{display:flex}
 @media (max-width:700px){.cols{grid-template-columns:1fr}main{padding:12px}}
