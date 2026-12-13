@@ -1,0 +1,5 @@
+# Installed as /etc/caddy/Caddyfile. SITE_HOSTNAME comes from /etc/photo-site/photo-site.env.
+{$SITE_HOSTNAME} {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3000
+}

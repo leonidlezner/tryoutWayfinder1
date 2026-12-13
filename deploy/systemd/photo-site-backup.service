@@ -1,0 +1,21 @@
+[Unit]
+Description=Photo site nightly backup
+After=photo-site.service
+
+[Service]
+Type=oneshot
+User=photosite
+Group=photosite
+EnvironmentFile=/etc/photo-site/photo-site.env
+Environment=DATA_DIR=/var/lib/photo-site
+Environment=BACKUP_CLI="/usr/bin/node /opt/photo-site/dist/cli.js"
+Environment=BACKUP_STAGING=/var/lib/photo-site-backup/staging
+StateDirectory=photo-site photo-site-backup
+StateDirectoryMode=0750
+ExecStart=/opt/photo-site/deploy/backup.sh
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# The unit cannot write outside its state directories. If the off-site copy goes to a local or mounted path
+# (an rclone remote that is a directory), allow it with a drop-in:  ReadWritePaths=/mnt/backup

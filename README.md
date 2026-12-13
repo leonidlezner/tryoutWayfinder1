@@ -129,3 +129,50 @@ docker compose up -d
 ```
 
 `restore` checks the database first, refuses a directory that already has data, and removes anything it wrote if it fails half way. Use the same `SITE_HOSTNAME` as before: the actor, its key and all follower relationships come back as they were, so followers notice nothing. This procedure is exercised by `tests/backup.test.ts`, which restores onto a clean directory and checks the key, content and sign-in.
+
+## Deploy without Docker (systemd)
+
+The app is plain Node.js with prebuilt native modules, so it runs fine on a small Linux host without containers. The unit files in `deploy/systemd/` give you the same shape as the Docker setup: the app on `127.0.0.1:3000`, Caddy in front with automatic HTTPS, and one data directory.
+
+**Native dependencies.** Node.js 24.7 or newer (from [NodeSource](https://github.com/nodesource/distributions) or `nvm`; the distribution's own package is usually too old), and Caddy 2 from its official package. Nothing else: `sharp` ships its own libvips, and **HEIC** photos are decoded by a WebAssembly decoder in a worker thread, so you do not need a system libvips with HEIC support (or libheif) either. Optional: `restic` or `rclone` for the nightly backup.
+
+### Install
+
+```sh
+sudo useradd --system --home /var/lib/photo-site --shell /usr/sbin/nologin photosite
+sudo git clone <your repository> /opt/photo-site && cd /opt/photo-site
+sudo npm ci && sudo npm run build && sudo npm prune --omit=dev
+sudo mkdir -p /etc/photo-site
+sudo install -m 0640 -o root -g photosite deploy/systemd/photo-site.env.example /etc/photo-site/photo-site.env
+sudoedit /etc/photo-site/photo-site.env                  # set SITE_HOSTNAME (and SMTP if you like)
+
+sudo cp deploy/systemd/photo-site.service deploy/systemd/photo-site-backup.* /etc/systemd/system/
+sudo install -D deploy/systemd/caddy.service.d/photo-site.conf /etc/systemd/system/caddy.service.d/photo-site.conf
+sudo install -m 0644 deploy/systemd/Caddyfile /etc/caddy/Caddyfile
+sudo systemctl daemon-reload
+sudo systemctl enable --now photo-site caddy
+
+# create the owner (the unit's environment is needed for DATA_DIR)
+sudo -u photosite env DATA_DIR=/var/lib/photo-site SITE_HOSTNAME=photos.example node dist/cli.js createowner
+```
+
+The data directory is `/var/lib/photo-site` (created by systemd on first start, `app.sqlite` plus `originals/` and `derivatives/`, exactly as in the Docker volume). Logs: `journalctl -u photo-site -f`. Ports 80 and 443 must reach the host for Caddy to get a certificate.
+
+For the nightly backup, put a destination in `/etc/photo-site/photo-site.env` (see Backups and restore above), install `restic` or `rclone`, then `sudo systemctl enable --now photo-site-backup.timer`. Try it once with `sudo systemctl start photo-site-backup.service`. The unit is sandboxed and can only write to its own state directories, which is fine for restic and rclone remotes over the network; if the destination is a directory on this machine (a mounted disk, say), allow it with `sudo systemctl edit photo-site-backup.service` and add `[Service]` / `ReadWritePaths=/mnt/backup`.
+
+### Upgrading
+
+```sh
+# systemd
+cd /opt/photo-site && sudo git pull && sudo npm ci && sudo npm run build && sudo npm prune --omit=dev
+sudo systemctl restart photo-site
+
+# Docker
+git pull && docker compose up -d --build
+```
+
+Database changes are applied automatically at start. Take a backup first if the release notes mention a schema change.
+
+### Moving between Docker and systemd
+
+The data directory has the same layout on both paths, so a site can move between them: stop the app, copy the folder (`docker run --rm -v photo-data:/data -v "$PWD":/out busybox cp -a /data/. /out/` in one direction, `rsync` into the volume in the other), and make sure the new owner of the files matches the user the app runs as (`photosite` natively, `node` (uid 1000) in the image). Keep `SITE_HOSTNAME` the same. Using `cli backup` and `cli restore` does the same job without worrying about file ownership.

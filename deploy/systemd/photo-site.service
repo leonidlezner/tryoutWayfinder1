@@ -1,0 +1,33 @@
+[Unit]
+Description=Photo site (ActivityPub photo stream)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=photosite
+Group=photosite
+WorkingDirectory=/opt/photo-site
+EnvironmentFile=/etc/photo-site/photo-site.env
+Environment=NODE_ENV=production
+Environment=DATA_DIR=/var/lib/photo-site
+Environment=HOST=127.0.0.1
+Environment=PORT=3000
+Environment=TRUST_PROXY=true
+ExecStart=/usr/bin/node dist/server.js
+Restart=on-failure
+RestartSec=5
+# /var/lib/photo-site, owned by the service user, created on first start.
+StateDirectory=photo-site
+StateDirectoryMode=0750
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
