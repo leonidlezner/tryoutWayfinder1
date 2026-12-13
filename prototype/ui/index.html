@@ -1,0 +1,111 @@
+<!doctype html>
+<!--
+PROTOTYPE (throwaway): "What is the publishing and browsing experience?"
+Three structurally different variants of: stream, album, photo page, owner admin.
+Run:  python3 -m http.server 8099 -d prototype/ui   then open http://localhost:8099/?variant=A
+Routes (hash): #/ (stream)  #/albums  #/album/<id>  #/photo/<id>  #/admin
+Variants: ?variant=A (justified rows + top bar)  B (single-column feed)  C (sidebar + contact sheet)
+In-memory only, fake data, no persistence.
+-->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PROTOTYPE - photo site UI</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;color:#222;background:#fff}
+a{color:inherit}img{max-width:100%}
+.ph{background-size:cover;border-radius:3px;position:relative}
+.ph small{position:absolute;left:6px;bottom:4px;color:#fff9;font-size:10px}
+.muted{color:#777}.pill{font-size:11px;padding:1px 7px;border-radius:9px;background:#eee;margin-right:4px}
+.ok{background:#d9f2dc}.proc{background:#fff0c2}.fail{background:#fbd3d3}.hold{background:#ffe0b3}
+button,input,textarea,select{font:inherit}button{cursor:pointer;padding:5px 10px;border:1px solid #999;background:#fff;border-radius:4px}
+button.pri{background:#222;color:#fff;border-color:#222}
+textarea,input[type=text]{width:100%;padding:6px;border:1px solid #bbb;border-radius:4px}
+.reply{border-left:3px solid #ddd;padding:2px 10px;margin:8px 0}.reply .reply{margin-left:12px}
+.exif{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:13px}.exif b{font-weight:500;color:#777}
+#bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);background:#111;color:#fff;padding:6px 12px;border-radius:20px;display:flex;gap:12px;align-items:center;box-shadow:0 2px 10px #0006;z-index:99;font-size:13px}
+#bar button{background:none;color:#fff;border:0;font-size:16px;padding:0 6px}
+.badge{background:#c33;color:#fff;border-radius:9px;padding:0 6px;font-size:11px}
+.drop{border:2px dashed #aaa;padding:22px;text-align:center;border-radius:6px;color:#777}
+table{border-collapse:collapse;width:100%}td,th{padding:6px 8px;border-bottom:1px solid #eee;text-align:left;vertical-align:middle}
+</style></head><body><div id="app"></div>
+<div id="bar"><button onclick="cycle(-1)">&larr;</button><span id="vl"></span><button onclick="cycle(1)">&rarr;</button></div>
+<script>
+// ---------- fake data ----------
+const ME='@you@photos.example';
+const asp=[3/2,2/3,1,4/3,3/2,16/9,3/4,3/2,1,2/3,4/3,3/2];
+const names=['Harbour at dawn','Fog over the ridge','Market stall','Tram 28','Salt flats','Old bridge','Portrait, window light','Night crossing','Rooftops','Lighthouse','Orchard in May','Empty platform'];
+const photos=names.map((t,i)=>({id:i+1,title:t,a:asp[i],hue:(i*47)%360,
+ caption:`${t}. Shot on a slow walk, nothing edited but exposure. #photography`,
+ alt:`Placeholder alt text for "${t}"`,taken:`2026-0${1+i%9}-${10+i}`,posted:i<9,
+ state:i==10?'processing':i==11?'failed':'ready',albums:i%3==0?[1]:i%3==1?[2]:[1,2],
+ exif:{Camera:'Fujifilm X100V',Lens:'23mm f/2',Exposure:'1/250s',Aperture:'f/5.6',ISO:200,Focal:'23mm'},
+ likes:3+i*2,boosts:i%4,likers:['@ana@mastodon.social','@bo@pixelfed.social','@cy@gts.example'].slice(0,1+i%3),
+ replies:i%2?[]:[{who:'@ana@mastodon.social',txt:'Gorgeous light!',kids:[{who:ME,txt:'Thank you!'}]},{who:'@newbie@fresh.example',txt:'Nice, see my shots https://a.b https://c.d https://e.f',held:true}]}));
+const albums=[{id:1,title:'Coast 2026',desc:'Three weeks of salt air.'},{id:2,title:'City walks',desc:'Mostly tram tracks.'}];
+const photoById=id=>photos.find(p=>p.id==id);
+const bg=p=>`background:linear-gradient(135deg,hsl(${p.hue} 55% 55%),hsl(${(p.hue+60)%360} 60% 30%))`;
+const ph=(p,extra='')=>`<div class="ph" style="aspect-ratio:${p.a};${bg(p)};${extra}" role="img" aria-label="${p.alt}"><small>${p.title}</small></div>`;
+const link=(h,t,c='')=>`<a href="#${h}" class="${c}">${t}</a>`;
+
+// ---------- shared small pieces ----------
+const reactions=p=>`<div><b>${p.likes}</b> likes · <b>${p.boosts}</b> boosts <span class="muted">— ${p.likers.join(', ')}${p.likes>p.likers.length?' …':''}</span></div>`;
+const replies=(p,hold=false)=>{const r=p.replies.filter(x=>hold||!x.held);return r.length?r.map(x=>`<div class="reply"><b>${x.who}</b> <span class="muted">↗ original</span><div>${x.txt}</div>${(x.kids||[]).map(k=>`<div class="reply"><b>${k.who}</b> <span class="pill">you</span><div>${k.txt}</div></div>`).join('')}</div>`).join(''):'<p class="muted">No replies yet.</p>'};
+const exif=p=>`<div class="exif">${Object.entries(p.exif).map(([k,v])=>`<b>${k}</b><span>${v}</span>`).join('')}<b>Taken</b><span>${p.taken}</span></div>`;
+const follow=`<div class="pill" style="font-size:13px;padding:4px 10px">Follow from the fediverse: <b>${ME}</b></div>`;
+const posts=()=>photos.filter(p=>p.posted).slice().reverse();
+const albumPhotos=id=>photos.filter(p=>p.albums.includes(+id)&&p.state=='ready').sort((a,b)=>a.taken<b.taken?-1:1);
+
+// ---------- public: variant A (top bar, justified rows) ----------
+const A={
+ shell:c=>`<header style="padding:14px 24px;border-bottom:1px solid #eee;display:flex;gap:20px;align-items:center"><b style="font-size:18px">${link('/','Your Name')}</b>${link('/','Stream')}${link('/albums','Albums')}<span style="flex:1"></span>${follow}${link('/admin','admin','muted')}</header><main style="padding:16px 24px 80px">${c}</main>`,
+ rows:ps=>`<div style="display:flex;flex-wrap:wrap;gap:6px">${ps.map(p=>`<a href="#/photo/${p.id}" style="flex:${p.a*100} 1 ${p.a*220}px">${ph(p)}</a>`).join('')}</div>`,
+ stream:()=>A.rows(posts()),
+ albums:()=>albums.map(a=>`<h2>${link('/album/'+a.id,a.title)}</h2><p class="muted">${a.desc}</p>${A.rows(albumPhotos(a.id).slice(0,4))}`).join(''),
+ album:id=>{const a=albums.find(x=>x.id==id);return `<h1>${a.title}</h1><p class="muted">${a.desc} · ${albumPhotos(id).length} photos · by date taken</p>${A.rows(albumPhotos(id))}`},
+ photo:p=>`<div style="max-width:1100px;margin:auto">${ph(p,'max-height:75vh;margin:auto;max-width:100%')}<div style="display:grid;grid-template-columns:2fr 1fr;gap:30px;margin-top:16px"><div><h1 style="margin:0">${p.title}</h1><p>${p.caption}</p>${reactions(p)}<h3>Replies</h3>${replies(p)}</div><div><h3>Details</h3>${exif(p)}<h3>Albums</h3>${p.albums.map(i=>link('/album/'+i,albums[i-1].title,'pill')).join('')}</div></div></div>`
+};
+// ---------- public: variant B (single-column feed) ----------
+const B={
+ shell:c=>`<div style="max-width:640px;margin:auto;padding:0 12px 90px"><header style="padding:24px 0;text-align:center"><h1 style="margin:0">Your Name</h1><div class="muted">${ME}</div><div style="margin:10px 0">${link('/','Stream')} · ${link('/albums','Albums')} · ${link('/admin','admin','muted')}</div></header>${c}</div>`,
+ stream:()=>posts().map(p=>`<article style="margin-bottom:44px">${link('/photo/'+p.id,ph(p))}<div style="padding:8px 0"><div>${reactions(p)}</div><p><b>${p.title}</b> — ${p.caption}</p><div class="muted">${p.replies.filter(r=>!r.held).length} replies · ${link('/photo/'+p.id,'open thread')}</div></div></article>`).join(''),
+ albums:()=>albums.map(a=>{const ps=albumPhotos(a.id);return `<section style="margin-bottom:30px">${link('/album/'+a.id,ph(ps[0]))}<h2 style="margin:8px 0 0">${a.title}</h2><div class="muted">${a.desc} · ${ps.length} photos</div></section>`}).join(''),
+ album:id=>{const a=albums.find(x=>x.id==id);return `<h1>${a.title}</h1><p class="muted">${a.desc}</p>${albumPhotos(id).map(p=>`<div style="margin-bottom:18px">${link('/photo/'+p.id,ph(p))}</div>`).join('')}`},
+ photo:p=>`<article>${ph(p)}<h2>${p.title}</h2><p>${p.caption}</p>${reactions(p)}<details><summary>Camera details</summary>${exif(p)}</details><h3>Replies</h3>${replies(p)}<p>${link('/','← back to stream')}</p></article>`
+};
+// ---------- public: variant C (sidebar + contact sheet, two-pane photo) ----------
+const C={
+ shell:c=>`<div style="display:flex;min-height:100vh"><aside style="width:230px;border-right:1px solid #eee;padding:22px;position:sticky;top:0;height:100vh"><h2 style="margin:0">Your Name</h2><div class="muted" style="margin-bottom:16px;word-break:break-all">${ME}</div><nav style="display:grid;gap:6px"><b>${link('/','Stream')}</b><b>${link('/albums','Albums')}</b>${albums.map(a=>`<span style="padding-left:12px">${link('/album/'+a.id,a.title)}</span>`).join('')}<span class="muted">${link('/admin','Admin')}</span></nav><p class="muted" style="font-size:12px;margin-top:30px">${posts().length} posts · 128 followers</p></aside><main style="flex:1;padding:18px 18px 90px">${c}</main></div>`,
+ grid:ps=>`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px">${ps.map(p=>`<a href="#/photo/${p.id}" title="${p.title}">${ph({...p,a:1})}</a>`).join('')}</div>`,
+ stream:()=>`<h3 style="margin-top:0">Stream <span class="muted">newest first</span></h3>${C.grid(posts())}`,
+ albums:()=>`<h3 style="margin-top:0">Albums</h3>${albums.map(a=>`<h4>${link('/album/'+a.id,a.title)} <span class="muted">${a.desc}</span></h4>${C.grid(albumPhotos(a.id))}`).join('')}`,
+ album:id=>{const a=albums.find(x=>x.id==id);return `<h3 style="margin-top:0">${a.title} <span class="muted">${a.desc}</span></h3>${C.grid(albumPhotos(id))}`},
+ photo:p=>`<div style="display:grid;grid-template-columns:1fr 320px;gap:20px"><div style="background:#111;padding:20px;border-radius:4px;display:flex;align-items:center;justify-content:center;min-height:60vh">${ph(p,'max-height:78vh;max-width:100%;width:'+(p.a>1?'100%':'auto')+';height:'+(p.a>1?'auto':'70vh'))}</div><div><h2 style="margin-top:0">${p.title}</h2><p>${p.caption}</p>${reactions(p)}<h4>Details</h4>${exif(p)}<h4>Replies</h4>${replies(p)}</div></div>`
+};
+const PUB={A,B,C};
+
+// ---------- admin (stubbed, in-memory) ----------
+const stateTag=p=>`<span class="pill ${p.state=='ready'?'ok':p.state=='processing'?'proc':'fail'}">${p.state}</span>`;
+const composer=p=>p?`<div style="border:1px solid #ddd;border-radius:6px;padding:12px"><b>Post "${p.title}"</b><div style="margin:8px 0">${ph(p,'width:120px')}</div><label>Caption<textarea rows=2>${p.posted?p.caption:''}</textarea></label><label>Alt text <span class="pill hold">required to post</span><input type=text value="${p.alt}"></label><label><input type=checkbox> decorative</label><div style="margin:8px 0">Visibility <select><option>Public</option><option>Unlisted</option></select> <button class=pri onclick="alert('PROTOTYPE: would federate a Create(Note) with one Image')">${p.posted?'Update post':'Publish post'}</button></div></div>`:`<p class="muted">Pick a Ready photo to post.</p>`;
+const library=sel=>`<div class="drop">Drop photos here or click to upload (JPEG, PNG, WebP, HEIC · 50 MB · bulk OK)</div><table style="margin-top:10px"><tr><th></th><th>Photo</th><th>State</th><th>Posted</th><th>Albums</th><th></th></tr>${photos.map(p=>`<tr><td style="width:56px">${ph(p,'width:48px')}</td><td>${p.title}<div class="muted" style="font-size:12px">taken ${p.taken}</div></td><td>${stateTag(p)}</td><td>${p.posted?'<span class="pill ok">Post</span>':'—'}</td><td>${p.albums.map(i=>albums[i-1].title).join(', ')}</td><td>${p.state=='ready'?`<button onclick="adminSel=${p.id};render()">${p.posted?'Edit post':'Post…'}</button>`:p.state=='failed'?'<button>Retry</button> <button>Delete</button>':''}</td></tr>`).join('')}</table>`;
+const inbox=()=>{const held=photos.flatMap(p=>p.replies.filter(r=>r.held).map(r=>({p,r})));return `<h3 style="margin-top:0">Inbox <span class="badge">${held.length+2}</span></h3><div class="reply"><span class="pill ok">follower</span> <b>@dee@mastodon.social</b> followed you</div><div class="reply"><span class="pill">mention</span> <b>@eli@gts.example</b> mentioned you in a post</div>${held.map(({p,r})=>`<div class="reply"><span class="pill hold">held</span> <b>${r.who}</b> on "${p.title}" <span class="muted">(new account, 3+ links)</span><div>${r.txt}</div><button>Approve</button> <button>Hide</button> <button>Block account</button> <button>Block domain</button></div>`).join('')}<p class="muted">Likes and boosts never notify. "Careful mode" (hold all replies): <input type=checkbox></p>`};
+const albumAdmin=()=>albums.map(a=>`<div style="border:1px solid #ddd;border-radius:6px;padding:10px;margin-bottom:8px"><b>${a.title}</b> <span class="muted">${a.desc}</span><div style="display:flex;gap:4px;margin-top:6px">${albumPhotos(a.id).map(p=>ph(p,'width:56px')).join('')}</div><div class="muted" style="font-size:12px">Web-only: never federates. Order by date taken (drag to reorder). Cover: first.</div></div>`).join('')+'<button>+ New album</button>';
+let adminSel=null,tab='library';
+const ADM={
+ A:()=>`<header style="padding:14px 24px;border-bottom:1px solid #eee">${link('/','← site')} <b>Admin</b></header><main style="padding:16px 24px 90px"><div style="margin-bottom:12px">${['library','albums','inbox'].map(t=>`<button class="${tab==t?'pri':''}" onclick="tab='${t}';render()">${t}${t=='inbox'?' <span class=badge>3</span>':''}</button>`).join(' ')}</div>${tab=='library'?library()+`<div style="margin-top:14px">${composer(photoById(adminSel))}</div>`:tab=='albums'?albumAdmin():inbox()}</main>`,
+ B:()=>`<div style="max-width:760px;margin:auto;padding:20px 12px 90px"><div>${link('/','← site')} <b>Compose</b> <span class="badge" style="float:right">3 in inbox</span></div><h2>New post</h2><div class="drop">Drop one photo to post it straight away</div><div style="margin:12px 0">${composer(photoById(adminSel||1))}</div><h3>Library</h3>${library()}<h3>Albums</h3>${albumAdmin()}<h3>Inbox</h3>${inbox()}</div>`,
+ C:()=>`<div style="display:flex;min-height:100vh"><aside style="width:190px;background:#f6f6f6;padding:18px"><b>Admin</b><nav style="display:grid;gap:8px;margin-top:14px">${['library','albums','inbox'].map(t=>`<a href="#" onclick="tab='${t}';render();return false" style="font-weight:${tab==t?700:400}">${t}${t=='inbox'?' <span class=badge>3</span>':''}</a>`).join('')}${link('/','← site','muted')}</nav></aside><main style="flex:1;padding:18px 18px 90px;display:grid;grid-template-columns:${tab=='library'?'1fr 300px':'1fr'};gap:18px"><div>${tab=='library'?library():tab=='albums'?albumAdmin():inbox()}</div>${tab=='library'?`<div>${composer(photoById(adminSel))}</div>`:''}</main></div>`
+};
+
+// ---------- router + switcher ----------
+const V=['A','B','C'],VN={A:'Top bar + justified rows',B:'Single-column feed',C:'Sidebar + contact sheet'};
+const qs=new URLSearchParams(location.search);let variant=V.includes(qs.get('variant'))?qs.get('variant'):'A';
+function cycle(d){variant=V[(V.indexOf(variant)+d+V.length)%V.length];qs.set('variant',variant);history.replaceState(null,'','?'+qs+location.hash);render()}
+addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;if(e.key=='ArrowLeft')cycle(-1);if(e.key=='ArrowRight')cycle(1)});
+function render(){
+ const r=(location.hash.slice(1)||'/').split('/').filter(Boolean),v=PUB[variant];let html;
+ if(r[0]=='admin')html=ADM[variant]();
+ else{let c;if(!r.length)c=v.stream();else if(r[0]=='albums')c=v.albums();else if(r[0]=='album')c=v.album(r[1]);else c=v.photo(photoById(r[1]));html=v.shell(c)}
+ document.getElementById('app').innerHTML=html;
+ document.getElementById('vl').textContent=variant+' ('+VN[variant]+')';window.scrollTo(0,0);
+}
+addEventListener('hashchange',render);render();
+</script></body></html>
