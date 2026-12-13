@@ -3,6 +3,10 @@ export interface Config {
   dataDir: string;
   port: number;
   host: string;
+  /** Mark the session cookie Secure (default). Set COOKIE_SECURE=false only for plain-HTTP local use. */
+  cookieSecure: boolean;
+  /** Trust X-Forwarded-For from the reverse proxy when identifying clients. */
+  trustProxy: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -15,5 +19,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataDir: env.DATA_DIR ?? "./data",
     port: Number(env.PORT ?? 3000),
     host: env.HOST ?? "0.0.0.0",
+    cookieSecure: env.COOKIE_SECURE !== "false",
+    trustProxy: env.TRUST_PROXY === "true",
   };
 }

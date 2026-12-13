@@ -1,0 +1,40 @@
+import type { Context, MiddlewareHandler } from "hono";
+
+export const ADMIN_CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self'",
+  "connect-src 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+].join("; ");
+
+/** Headers that apply to every response. */
+export const baseSecurityHeaders: MiddlewareHandler = async (c, next) => {
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+};
+
+/** Headers for the admin surface: strict CSP, never cached, never indexed. */
+export const adminHeaders: MiddlewareHandler = async (c, next) => {
+  await next();
+  c.header("Content-Security-Policy", ADMIN_CSP);
+  c.header("X-Frame-Options", "DENY");
+  c.header("Cache-Control", "no-store");
+  c.header("X-Robots-Tag", "noindex, nofollow, noarchive");
+};
+
+/** State-changing requests must come from this site's own origin. */
+export function isSameOrigin(c: Context): boolean {
+  const host = c.req.header("host");
+  const source = c.req.header("origin") ?? c.req.header("referer");
+  if (!host || !source) return false;
+  try {
+    return new URL(source).host === host;
+  } catch {
+    return false;
+  }
+}

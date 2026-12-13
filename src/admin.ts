@@ -1,0 +1,152 @@
+import { timingSafeEqual } from "node:crypto";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import type { Context, Hono, MiddlewareHandler } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import type { AppContext } from "./app.js";
+import { ADMIN_CSS, adminLayout, loginPage, sessionsPage, type Tab } from "./admin-views.js";
+import { getOwner } from "./owner.js";
+import { hashPassword, verifyPassword } from "./password.js";
+import { adminHeaders, isSameOrigin } from "./security.js";
+import {
+  createSession,
+  findSession,
+  listSessions,
+  revokeAllSessions,
+  revokeSession,
+  SESSION_TTL_MS,
+  type Session,
+} from "./sessions.js";
+import { clearFailures, recordFailure, retryAfter } from "./throttle.js";
+
+type Env = { Variables: { session: Session } };
+
+const GENERIC_LOGIN_ERROR = "Invalid username or password.";
+
+function csrfValid(expected: string, given: unknown): boolean {
+  if (typeof given !== "string") return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function registerAdmin(app: Hono, ctx: AppContext): void {
+  const { db, now } = ctx;
+  const cookieName = ctx.cookieSecure ? "__Host-session" : "session";
+  const admin = app as unknown as Hono<Env>;
+
+  // Computed once so unknown usernames cost the same as a wrong password.
+  const dummyHash = hashPassword("not-a-real-password");
+
+  const clientIp = (c: Context): string => {
+    if (ctx.trustProxy) {
+      const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
+      if (forwarded) return forwarded;
+    }
+    try {
+      return getConnInfo(c).remote.address ?? "unknown";
+    } catch {
+      return "unknown";
+    }
+  };
+
+  admin.use("/admin", adminHeaders);
+  admin.use("/admin/*", adminHeaders);
+
+  admin.use("/admin/*", async (c, next) => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !isSameOrigin(c)) {
+      return c.text("Cross-origin request blocked.", 403);
+    }
+    await next();
+  });
+
+  admin.get("/admin/static/admin.css", (c) => c.body(ADMIN_CSS, 200, { "Content-Type": "text/css; charset=utf-8" }));
+
+  admin.get("/admin/login", (c) => c.html(loginPage()));
+
+  admin.post("/admin/login", async (c) => {
+    const form = await c.req.parseBody();
+    const username = typeof form.username === "string" ? form.username.trim() : "";
+    const password = typeof form.password === "string" ? form.password : "";
+    const ip = clientIp(c);
+    const keys = [`ip:${ip}`, `user:${username.toLowerCase().slice(0, 64)}`];
+
+    const wait = retryAfter(db, keys, now());
+    if (wait > 0) {
+      c.header("Retry-After", String(wait));
+      return c.html(loginPage("Too many attempts. Please wait and try again."), 429);
+    }
+
+    const owner = getOwner(db);
+    const matches = await verifyPassword(password, owner?.passwordHash ?? (await dummyHash));
+    if (!owner || !matches || owner.username.toLowerCase() !== username.toLowerCase()) {
+      recordFailure(db, keys, now());
+      return c.html(loginPage(GENERIC_LOGIN_ERROR), 401);
+    }
+
+    clearFailures(db, keys);
+    const { token } = createSession(db, now(), {
+      userAgent: c.req.header("user-agent") ?? "",
+      ip,
+    });
+    setCookie(c, cookieName, token, {
+      httpOnly: true,
+      secure: ctx.cookieSecure,
+      sameSite: "Lax",
+      path: "/",
+      maxAge: SESSION_TTL_MS / 1000,
+    });
+    return c.redirect("/admin", 302);
+  });
+
+  const requireSession: MiddlewareHandler<Env> = async (c, next) => {
+    const token = getCookie(c, cookieName);
+    const session = token ? findSession(db, token, now()) : null;
+    if (!session) {
+      if (token) deleteCookie(c, cookieName, { path: "/", secure: ctx.cookieSecure });
+      return c.req.method === "GET" || c.req.method === "HEAD"
+        ? c.redirect("/admin/login", 302)
+        : c.text("Not signed in.", 403);
+    }
+    if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+      const form = await c.req.parseBody();
+      if (!csrfValid(session.csrfToken, form._csrf)) return c.text("Invalid CSRF token.", 403);
+    }
+    c.set("session", session);
+    await next();
+  };
+  admin.use("/admin", requireSession);
+  admin.use("/admin/*", async (c, next) => {
+    if (c.req.path === "/admin/login" || c.req.path.startsWith("/admin/static/")) return next();
+    return requireSession(c, next);
+  });
+
+  const shell = (title: string, tab: Tab, body: string) => (c: Context<Env>) =>
+    c.html(adminLayout(title, tab, c.get("session"), body));
+
+  admin.get("/admin", (c) => shell("Library", "library", "<h1>Library</h1><p class=\"muted\">No photos yet.</p>")(c));
+  admin.get("/admin/albums", (c) => shell("Albums", "albums", "<h1>Albums</h1><p class=\"muted\">No albums yet.</p>")(c));
+  admin.get("/admin/inbox", (c) => shell("Inbox", "inbox", "<h1>Inbox</h1><p class=\"muted\">Nothing new.</p>")(c));
+
+  admin.get("/admin/sessions", (c) => {
+    const session = c.get("session");
+    return c.html(adminLayout("Sessions", "sessions", session, sessionsPage(listSessions(db, now()), session)));
+  });
+
+  admin.post("/admin/sessions/revoke", async (c) => {
+    const form = await c.req.parseBody();
+    if (typeof form.session_id === "string") revokeSession(db, form.session_id);
+    return c.redirect("/admin/sessions", 302);
+  });
+
+  admin.post("/admin/logout", (c) => {
+    revokeSession(db, c.get("session").id);
+    deleteCookie(c, cookieName, { path: "/", secure: ctx.cookieSecure });
+    return c.redirect("/admin/login", 302);
+  });
+
+  admin.post("/admin/logout-all", (c) => {
+    revokeAllSessions(db);
+    deleteCookie(c, cookieName, { path: "/", secure: ctx.cookieSecure });
+    return c.redirect("/admin/login", 302);
+  });
+}

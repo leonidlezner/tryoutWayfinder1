@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,13 +6,28 @@ import { startApp, type RunningApp } from "../../src/server.js";
 import { startFakeRemote, type FakeRemote } from "./fake-remote.js";
 import { startFakeSmtp, type FakeSmtp } from "./fake-smtp.js";
 
+export const DAY = 24 * 60 * 60 * 1000;
+
+export interface Clock {
+  now(): number;
+  advance(ms: number): void;
+}
+
+export interface CliResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
 export interface TestSite {
   baseUrl: string;
   hostname: string;
   dataDir: string;
   remote: FakeRemote;
   smtp: FakeSmtp;
+  clock: Clock;
   fetch(path: string, init?: RequestInit): Promise<Response>;
+  cli(args: string[], env?: Record<string, string>): CliResult;
   stop(): Promise<void>;
 }
 
@@ -22,12 +38,17 @@ export async function startTestSite(
   const remote = await startFakeRemote();
   const smtp = await startFakeSmtp();
   const hostname = overrides.hostname ?? "photos.test";
-  const app: RunningApp = await startApp({
-    hostname,
-    dataDir,
-    port: 0,
-    host: "127.0.0.1",
-  });
+  let offset = 0;
+  const clock: Clock = {
+    now: () => Date.now() + offset,
+    advance: (ms) => {
+      offset += ms;
+    },
+  };
+  const app: RunningApp = await startApp(
+    { hostname, dataDir, port: 0, host: "127.0.0.1", cookieSecure: true, trustProxy: false },
+    { now: clock.now },
+  );
   const baseUrl = `http://127.0.0.1:${app.port}`;
   return {
     baseUrl,
@@ -35,7 +56,15 @@ export async function startTestSite(
     dataDir,
     remote,
     smtp,
-    fetch: (path, init) => fetch(baseUrl + path, init),
+    clock,
+    fetch: (path, init) => fetch(baseUrl + path, { redirect: "manual", ...init }),
+    cli(args, env = {}) {
+      const r = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
+        env: { ...process.env, DATA_DIR: dataDir, SITE_HOSTNAME: hostname, ...env },
+        encoding: "utf8",
+      });
+      return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+    },
     async stop() {
       await app.stop();
       await remote.close();
@@ -43,4 +72,93 @@ export async function startTestSite(
       await rm(dataDir, { recursive: true, force: true });
     },
   };
+}
+
+export const OWNER = {
+  username: "owner",
+  fediverseName: "ansel",
+  email: "owner@example.com",
+  password: "violet lantern harbour 2026",
+};
+
+export function createOwner(site: TestSite, overrides: Partial<typeof OWNER> = {}): CliResult {
+  const o = { ...OWNER, ...overrides };
+  return site.cli(
+    [
+      "createowner",
+      `--username=${o.username}`,
+      `--fediverse-name=${o.fediverseName}`,
+      `--email=${o.email}`,
+    ],
+    { OWNER_PASSWORD: o.password },
+  );
+}
+
+/** A tiny cookie-jar client that behaves like a browser for same-origin form posts. */
+export class Browser {
+  private cookies = new Map<string, string>();
+  constructor(private site: TestSite) {}
+
+  private absorb(res: Response): void {
+    for (const line of res.headers.getSetCookie()) {
+      const [pair] = line.split(";");
+      const eq = pair!.indexOf("=");
+      const name = pair!.slice(0, eq);
+      const value = pair!.slice(eq + 1);
+      if (value === "" || /max-age=0/i.test(line)) this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+  }
+
+  get cookieHeader(): string {
+    return [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+  }
+
+  get hasSession(): boolean {
+    return this.cookies.size > 0;
+  }
+
+  async get(path: string): Promise<Response> {
+    const res = await this.site.fetch(path, { headers: { cookie: this.cookieHeader } });
+    this.absorb(res);
+    return res;
+  }
+
+  async post(
+    path: string,
+    form: Record<string, string> = {},
+    headers: Record<string, string> = {},
+  ): Promise<Response> {
+    const res = await this.site.fetch(path, {
+      method: "POST",
+      headers: {
+        cookie: this.cookieHeader,
+        origin: this.site.baseUrl,
+        "content-type": "application/x-www-form-urlencoded",
+        ...headers,
+      },
+      body: new URLSearchParams(form).toString(),
+    });
+    this.absorb(res);
+    return res;
+  }
+
+  async csrfToken(path = "/admin"): Promise<string> {
+    const html = await (await this.get(path)).text();
+    const m = /name="_csrf" value="([^"]+)"/.exec(html);
+    if (!m) throw new Error(`no CSRF token on ${path}`);
+    return m[1]!;
+  }
+
+  async login(username = OWNER.username, password = OWNER.password): Promise<Response> {
+    return this.post("/admin/login", { username, password });
+  }
+
+  async postWithCsrf(
+    path: string,
+    form: Record<string, string> = {},
+    tokenPage = "/admin",
+  ): Promise<Response> {
+    return this.post(path, { ...form, _csrf: await this.csrfToken(tokenPage) });
+  }
 }

@@ -10,6 +10,33 @@ const migrations: { version: number; sql: string }[] = [
       value TEXT NOT NULL
     ) STRICT;`,
   },
+  {
+    version: 2,
+    sql: `CREATE TABLE owner (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      username TEXT NOT NULL,
+      fediverse_name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE sessions (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      csrf_token TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      user_agent TEXT NOT NULL,
+      ip TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE login_failures (
+      key TEXT PRIMARY KEY,
+      failures INTEGER NOT NULL,
+      last_failure_at INTEGER NOT NULL,
+      blocked_until INTEGER NOT NULL
+    ) STRICT;`,
+  },
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

@@ -11,9 +11,18 @@ export interface RunningApp {
   stop(): Promise<void>;
 }
 
-export async function startApp(config: Config): Promise<RunningApp> {
+export async function startApp(
+  config: Config,
+  deps: { now?: () => number } = {},
+): Promise<RunningApp> {
   const db = openDatabase(config.dataDir);
-  const app = createApp({ hostname: config.hostname, db });
+  const app = createApp({
+    hostname: config.hostname,
+    db,
+    now: deps.now ?? Date.now,
+    cookieSecure: config.cookieSecure,
+    trustProxy: config.trustProxy,
+  });
   const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }) as Server;
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const { port } = server.address() as AddressInfo;

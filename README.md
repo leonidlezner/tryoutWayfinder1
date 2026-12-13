@@ -9,7 +9,18 @@ npm install
 SITE_HOSTNAME=photos.localhost npm run dev   # http://localhost:3000
 ```
 
-Configuration (environment): `SITE_HOSTNAME` (required), `DATA_DIR` (default `./data`), `PORT` (default 3000), `HOST` (default `0.0.0.0`). All state lives in `DATA_DIR/app.sqlite`.
+Configuration (environment): `SITE_HOSTNAME` (required), `DATA_DIR` (default `./data`), `PORT` (default 3000), `HOST` (default `0.0.0.0`), `COOKIE_SECURE` (default `true`; set `false` only to sign in over plain HTTP locally), `TRUST_PROXY` (default `false`; `true` behind Caddy so client IPs come from `X-Forwarded-For`). All state lives in `DATA_DIR/app.sqlite`.
+
+## Create the owner
+
+There is no signup. Create the single owner from the command line (interactive; refused if an owner already exists):
+
+```sh
+SITE_HOSTNAME=photos.localhost npx tsx src/cli.ts createowner
+# Docker:  docker compose exec app node dist/cli.js createowner
+```
+
+Then sign in at `/admin`. Passwords need 12+ characters and must not be common.
 
 ## Run with Docker Compose
 

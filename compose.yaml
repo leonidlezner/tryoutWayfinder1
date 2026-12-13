@@ -4,6 +4,7 @@ services:
     restart: unless-stopped
     environment:
       SITE_HOSTNAME: ${SITE_HOSTNAME:?set SITE_HOSTNAME in .env}
+      TRUST_PROXY: "true"
     volumes:
       - photo-data:/data
     expose:
