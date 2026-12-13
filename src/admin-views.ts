@@ -101,6 +101,7 @@ ${error ? `<p class="error" role="alert">${h(error)}</p>` : ""}
 }
 
 export interface AccountView {
+  backup: { lastAt: string | null; overdue: boolean };
   email: string;
   emailConfigured: boolean;
   notifications: { enabled: boolean; followers: boolean; replies: boolean; mentions: boolean; held: boolean };
@@ -135,6 +136,14 @@ ${box("followers", "New followers", n.followers)}</fieldset>
 <label>New email address <input type="email" name="email" autocomplete="email" required></label>
 <label>Current password <input type="password" name="current_password" autocomplete="current-password" required></label>
 <button type="submit" class="primary">Change email address</button></form>
+<section class="composer" aria-labelledby="backups-h"><h2 id="backups-h">Backups</h2>
+${
+  view.backup.lastAt === null
+    ? '<p class="muted">No backup has run yet. See the README to set up the nightly backup.</p>'
+    : `<p>Last backup: <time datetime="${h(view.backup.lastAt)}">${h(view.backup.lastAt.slice(0, 16).replace("T", " "))} UTC</time></p>${
+        view.backup.overdue ? '<p class="error" role="alert">The last backup is overdue. Check that the nightly backup is running.</p>' : ""
+      }`
+}</section>
 <p><a href="/admin/sessions">Manage sessions</a> · <a href="/admin/identity">Identity and moving</a></p>`;
 }
 

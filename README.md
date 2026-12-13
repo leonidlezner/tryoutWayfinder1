@@ -99,3 +99,33 @@ Under Account → Identity and moving (each action asks for your password again)
 Admin → Albums. An album has a title, an optional description, a cover (the first photo unless you pick one), an editable address (`/albums/<slug>`) and an optional default hashtag that the post composer suggests for photos in it. A photo can be in many albums. Photos are shown by date taken, oldest first, until you reorder them by hand (Move up / Move down); "Back to date order" undoes that. Renaming the address keeps every old address working with a permanent redirect.
 
 Public pages: `/albums` (overview) and `/albums/<slug>`. A photo without a Post that is in an album gets a public page without likes, boosts or replies; a photo that is in no album and has no Post is not public. Albums never federate and are not part of the Stream.
+
+## Backups and restore
+
+Everything that matters is in the data directory: `app.sqlite` (posts, replies, followers, albums, settings **and the actor's signing key**), `originals/` and `derivatives/`. Losing the signing key means losing the fediverse identity, so the backup always includes it.
+
+`cli backup --to=<folder>` makes `<folder>` an up-to-date, consistent copy while the site keeps running: a SQLite snapshot (`VACUUM INTO`), then the picture files, with deleted photos removed from the copy. It writes `BACKUP.json` and records the time, which the admin shows under Account → Backups (with a warning once the last backup is more than 36 hours old). The folder must be outside the data directory.
+
+**Nightly, off-site (Docker).** Set one destination in `.env`, enable the profile, and start it:
+
+```sh
+# .env
+COMPOSE_PROFILES=backup
+RESTIC_REPOSITORY=sftp:backup@example.org:/photos   # and RESTIC_PASSWORD=...   (restic; keeps 7 daily, 4 weekly, 6 monthly)
+# or
+RCLONE_REMOTE=b2:my-bucket/photos                   # and put rclone.conf in ./deploy/rclone/   (rclone sync)
+docker compose up -d --build
+docker compose exec backup /app/deploy/backup.sh    # run one now to test it
+```
+
+The `backup` service runs `deploy/backup.sh` every night at 03:00 UTC (`BACKUP_HOUR`). The script exits non-zero if anything fails, and does so loudly when no destination is configured. Without Docker, run `deploy/backup.sh` from cron or a systemd timer with `BACKUP_CLI="node dist/cli.js"`, `DATA_DIR`, `BACKUP_STAGING` and the same destination variables.
+
+**Restore onto a clean machine.** Fetch the copy back (`restic restore latest --target /restore`, or `rclone sync <remote> /restore`), then, with an **empty** data directory:
+
+```sh
+# Docker: use a fresh volume, or `docker compose down` and remove the old photo-data volume first
+docker compose run --rm -v /restore:/restore app node dist/cli.js restore --from=/restore
+docker compose up -d
+```
+
+`restore` checks the database first, refuses a directory that already has data, and removes anything it wrote if it fails half way. Use the same `SITE_HOSTNAME` as before: the actor, its key and all follower relationships come back as they were, so followers notice nothing. This procedure is exercised by `tests/backup.test.ts`, which restores onto a clean directory and checks the key, content and sign-in.

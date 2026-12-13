@@ -28,6 +28,7 @@ import { getPhoto, listPhotos, setTakenAt, type Photo } from "./photos.js";
 import { deletePost, getPostByPhoto, normalizePostInput, savePost, validatePostInput, type Post } from "./posts.js";
 import { suggestedTags } from "./albums.js";
 import { extractHashtags, normalizeTag } from "./tags.js";
+import { backupStatus } from "./backup.js";
 import { registerAlbums } from "./admin-albums.js";
 import { listFollowers } from "./followers.js";
 import { followersCsv, getIdentity, parseAliases, saveAliases } from "./identity.js";
@@ -545,7 +546,12 @@ The link works once. If you did not ask for this, ignore this email: your passwo
   });
 
   // ---- Account settings ------------------------------------------------------------------------
+  const backupView = () => {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'last_backup_at'").get() as { value: string } | undefined;
+    return backupStatus(row ? Number(row.value) : null, now());
+  };
   const accountView = () => ({
+    backup: backupView(),
     email: getOwner(db)!.email,
     emailConfigured: ctx.mailer !== null,
     notifications: getNotifySettings(db),

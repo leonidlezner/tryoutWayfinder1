@@ -17,6 +17,26 @@ services:
     expose:
       - "3000"
 
+  # Nightly off-site backup. Off by default: enable with COMPOSE_PROFILES=backup after setting
+  # RESTIC_REPOSITORY or RCLONE_REMOTE in .env (see the README).
+  backup:
+    profiles: ["backup"]
+    build:
+      context: .
+      target: backup
+    restart: unless-stopped
+    environment:
+      BACKUP_HOUR: ${BACKUP_HOUR:-03}
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}
+      RCLONE_REMOTE: ${RCLONE_REMOTE:-}
+      RCLONE_CONFIG: /rclone/rclone.conf
+      SITE_HOSTNAME: ${SITE_HOSTNAME:?set SITE_HOSTNAME in .env}
+    volumes:
+      - photo-data:/data
+      - backup-staging:/backup
+      - ${RCLONE_CONFIG_DIR:-./deploy/rclone}:/rclone:ro
+
   caddy:
     image: caddy:2
     restart: unless-stopped
@@ -34,6 +54,7 @@ services:
       - caddy-config:/config
 
 volumes:
+  backup-staging:
   photo-data:
   caddy-data:
   caddy-config:

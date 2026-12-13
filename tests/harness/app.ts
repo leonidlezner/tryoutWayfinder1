@@ -42,9 +42,11 @@ export async function startTestSite(
     allowPrivateNetworks?: boolean;
     /** "none" starts without email configured; "broken" points at a port nothing listens on. Default: the fake sink. */
     smtp?: "sink" | "none" | "broken";
+    /** Start on this existing directory (for example a restored backup) instead of a fresh one. */
+    dataDir?: string;
   } = {},
 ): Promise<TestSite> {
-  const dataDir = await mkdtemp(join(tmpdir(), "photo-site-test-"));
+  const dataDir = overrides.dataDir ?? (await mkdtemp(join(tmpdir(), "photo-site-test-")));
   const remote = await startFakeRemote();
   const smtp = await startFakeSmtp();
   const hostname = overrides.hostname ?? "photos.test";

@@ -1,3 +1,4 @@
+import { BackupError, restoreSnapshot, takeSnapshot } from "./backup.js";
 import { createInterface } from "node:readline/promises";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
@@ -177,10 +178,28 @@ async function revokeSessionsCommand(): Promise<void> {
   }
 }
 
+async function backupCommand(argv: string[]): Promise<void> {
+  const config = loadConfig();
+  const to = parseFlags(argv).to;
+  if (!to) throw new BackupError("Usage: backup --to=<folder>");
+  const { files } = takeSnapshot(config.dataDir, to, Date.now());
+  console.log(`Backup written to ${to} (${files} picture files).`);
+}
+
+async function restoreCommand(argv: string[]): Promise<void> {
+  const config = loadConfig();
+  const from = parseFlags(argv).from;
+  if (!from) throw new BackupError("Usage: restore --from=<backup folder>  (DATA_DIR must be empty)");
+  restoreSnapshot(from, config.dataDir);
+  console.log(`Restored ${from} into ${config.dataDir}. Start the site as usual.`);
+}
+
 const commands: Record<string, (argv: string[]) => Promise<void>> = {
   createowner: createOwnerCommand,
   changepassword: () => changePasswordCommand(),
   "revoke-sessions": () => revokeSessionsCommand(),
+  backup: backupCommand,
+  restore: restoreCommand,
 };
 
 const [command, ...rest] = process.argv.slice(2);
@@ -192,6 +211,6 @@ if (!run) {
 try {
   await run(rest);
 } catch (err) {
-  console.error(err instanceof OwnerError ? err.message : err);
+  console.error(err instanceof OwnerError || err instanceof BackupError ? err.message : err);
   process.exit(1);
 }
